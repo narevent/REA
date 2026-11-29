@@ -11,8 +11,8 @@
  * without depending on the main app state.
  */
 
-import { noteNameToMidi, keySignatureMap, modeChordToVexKey } from "./notation.js?v=184";
-import { getTempoScale } from "./tempo.js?v=184";
+import { noteNameToMidi, keySignatureMap, modeChordToVexKey } from "./notation.js?v=185";
+import { getTempoScale } from "./tempo.js?v=185";
 
 const DEFAULT_TEMPO = 80;
 // The event's stored offset is a *playback* offset — it moves when a note

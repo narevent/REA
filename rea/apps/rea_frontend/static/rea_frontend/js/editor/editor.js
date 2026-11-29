@@ -20,23 +20,24 @@
  * exercise half-written is worse than one not written at all.
  */
 
-import { AudioPlayer } from "../audioPlayer.js?v=184";
-import { EditorAPI } from "./editorApi.js?v=184";
-import { Inspector, TUPLET_CHOICES } from "./inspector.js?v=184";
+import { AudioPlayer } from "../audioPlayer.js?v=185";
+import { EditorAPI } from "./editorApi.js?v=185";
+import { Inspector, TUPLET_CHOICES } from "./inspector.js?v=185";
 import {
   Library, SHELF_DESTINATIONS, destinations, metaFromCtx,
-} from "./library.js?v=184";
-import { labelWithAccidental, labelWithDuration } from "./glyphs.js?v=184";
-import { ScoreCanvas } from "./scoreCanvas.js?v=184";
+} from "./library.js?v=185";
+import { labelWithAccidental, labelWithDuration } from "./glyphs.js?v=185";
+import { keyDisplayName } from "../notation.js?v=185";
+import { ScoreCanvas } from "./scoreCanvas.js?v=185";
 import {
   DURATIONS, LETTERS, MAX_VISUAL_OFFSET_PX, MODIFIERS, MODIFIER_LABELS, ScoreDoc,
   buildToken, chordAt, noteMidi, offsetMs, splitToken, transposeToken,
-} from "./scoreDoc.js?v=184";
-import { parseMidi, midiToBars, describeImport } from "./midiImport.js?v=184";
-import { midiToToken } from "../notation.js?v=184";
+} from "./scoreDoc.js?v=185";
+import { parseMidi, midiToBars, describeImport } from "./midiImport.js?v=185";
+import { midiToToken } from "../notation.js?v=185";
 import {
   applyLegato, barGapMs, eventTimes, separatorGapMs, tupletRatio,
-} from "../practiceData.js?v=184";
+} from "../practiceData.js?v=185";
 
 /** The accidentals offered as buttons, in the order a musician reaches for
  *  them.  `null` is "whatever the key signature says", which is the state a
@@ -374,6 +375,9 @@ class Editor {
     this.doc.edit("import MIDI", (doc) => {
       doc.bars = JSON.parse(JSON.stringify(converted.bars));
       if (parsed.tempoBpm) doc.meta.tempo = parsed.tempoBpm;
+      // An imported piece is music in bars, not a row of separate exercises:
+      // its bars sit edge to edge, the way the notation program drew them.
+      doc.meta.mid_bar_space = 0;
     });
     this.selection = { notes: [], bars: [] };
     this.renderAll();
@@ -626,7 +630,7 @@ class Editor {
         },
         relative ? {
           key: "key_model", label: "Key",
-          options: keys.map((k) => ({ value: k.id, label: k.name })),
+          options: keys.map((k) => ({ value: k.id, label: keyDisplayName(k.name) })),
           value: this.doc.doc.key_model,
         } : null,
         relative ? {
@@ -691,7 +695,7 @@ class Editor {
         // thing a melodic module will not take.  Say what will work instead.
         const key = keys.find((k) => String(k.id) === String(payload.key_model));
         answer.fail(
-          `${key ? key.name : "This key"} already has an exercise in ${place.label}, and practice shows one per key. `
+          `${key ? keyDisplayName(key.name) : "This key"} already has an exercise in ${place.label}, and practice shows one per key. `
           + "Open that one from the library and press Save to replace it, or choose a key that has none yet.");
         return false;
       }
@@ -786,7 +790,7 @@ class Editor {
     const doc = this.doc.doc;
     this.dom.title.textContent = doc.display_name || "New exercise";
     const bits = [
-      doc.system === "relative" ? `Relative · ${doc.key_model_name || ""}` : "Absolute",
+      doc.system === "relative" ? `Relative · ${keyDisplayName(doc.key_model_name || "")}` : "Absolute",
       `${doc.bars.length} bar${doc.bars.length === 1 ? "" : "s"}`,
       `${this.doc.noteCount()} note${this.doc.noteCount() === 1 ? "" : "s"}`,
       `${doc.meta.tempo} bpm`,
@@ -1734,7 +1738,7 @@ class Editor {
 
   setKey(key) {
     this.doc.setKeyModel(key);
-    this.status(`Key is now ${key.name}. The written notes are unchanged — check the ones that follow the key signature.`);
+    this.status(`Key is now ${keyDisplayName(key.name)}. The written notes are unchanged — check the ones that follow the key signature.`);
   }
 
   transpose(positions, steps) {
@@ -2230,3 +2234,5 @@ class Editor {
 
 const editor = new Editor();
 editor.boot();
+// For the browser console, and for checking the editor from outside it.
+window.__exerciseEditor = editor;

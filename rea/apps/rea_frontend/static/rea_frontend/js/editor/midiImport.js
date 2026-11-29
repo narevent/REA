@@ -21,9 +21,11 @@
  *     the tempo map)
  *   - notes sounding together become their top note, which is the melody in
  *     all but pathological cases
- *   - durations snap to the editor's own list, longest-first, so a lightly
- *     humanised performance still lands on written note values
- *   - bars are cut at the file's time signature
+ *   - starts and ends snap to a thirty-second-note grid, so a lightly
+ *     humanised performance still lands on written note values (dotted ones
+ *     included)
+ *   - bars are cut at the file's time signature and every one is filled to
+ *     it, with rests where nothing sounds
  *
  * There is no dependency here, and there is deliberately not going to be one:
  * a MIDI file is a length-prefixed byte format, the whole reader is under a
@@ -33,8 +35,8 @@
 // `midiToToken` is the inverse of notation.js's own `noteTokenToMidi`, and
 // lives beside it: the editor needs it too, to respell a note it has moved
 // by a semitone.
-import { midiToToken } from "../notation.js?v=184";
-import { DURATIONS, LETTERS, blankBar, blankEvent } from "./scoreDoc.js?v=184";
+import { midiToToken } from "../notation.js?v=185";
+import { LETTERS, blankBar, blankEvent } from "./scoreDoc.js?v=185";
 
 // ---------------------------------------------------------------------------
 // The file
@@ -160,22 +162,25 @@ export function parseMidi(buffer) {
 // Timing -> written note values
 // ---------------------------------------------------------------------------
 
-const DURATION_VALUES = DURATIONS.map((d) => d.value).sort((a, b) => b - a);
-const SHORTEST = DURATION_VALUES[DURATION_VALUES.length - 1];
+/** The finest step a note is placed on: a thirty-second note. */
+const GRID_PER_WHOLE = 32;
 
-/** The written note value nearest to a length in whole-notes.  Nearest in
- *  *ratio*, not in difference: an eighth and a sixteenth are as far apart to
- *  the ear as a whole and a half, and a linear nearest would round almost
- *  everything short of a quarter down to a sixteenth. */
-function snapDuration(whole) {
-  if (!(whole > 0)) return SHORTEST;
-  let best = DURATION_VALUES[0];
-  let bestRatio = Infinity;
-  for (const v of DURATION_VALUES) {
-    const ratio = whole > v ? whole / v : v / whole;
-    if (ratio < bestRatio) { bestRatio = ratio; best = v; }
+/**
+ * The note values a length can be written as, in grid steps, longest first —
+ * the plain values and their dotted forms.  Greedy from the top writes any
+ * whole number of steps, and writes the common lengths (a dotted quarter, a
+ * dotted half) as the one note a musician would.
+ */
+const WRITABLE = [32, 24, 16, 12, 8, 6, 4, 3, 2, 1];
+
+/** A length in grid steps as the note values that add up to it. */
+function spell(steps) {
+  const out = [];
+  let left = steps;
+  for (const v of WRITABLE) {
+    while (left >= v) { out.push(v / GRID_PER_WHOLE); left -= v; }
   }
-  return best;
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -184,6 +189,14 @@ function snapDuration(whole) {
 
 /**
  * Turn a parsed MIDI file into bars for a score document.
+ *
+ * Every bar comes out exactly as long as the file's time signature says,
+ * because that is what makes it read as the piece it is: starts and ends are
+ * placed on a thirty-second-note grid, the silence between notes is written
+ * as rests (from the barline, so a melody starting on an upbeat starts on
+ * it), and a note held across a barline is written as two notes, one either
+ * side of it — the score has no ties, and cutting the note off instead left
+ * a gap the next bar never accounted for.
  *
  * @param {object} parsed        from `parseMidi`
  * @param {object} opts
@@ -195,12 +208,13 @@ function snapDuration(whole) {
 export function midiToBars(parsed, { system, keySignature, template = null }) {
   const { ticksPerQuarter, timeSignature, notes } = parsed;
   const ticksPerWhole = ticksPerQuarter * 4;
-  const ticksPerBar = Math.max(1, Math.round(ticksPerWhole * (timeSignature.numerator / timeSignature.denominator)));
+  const ticksPerStep = ticksPerWhole / GRID_PER_WHOLE;
+  const stepsPerBar = Math.max(1, Math.round(GRID_PER_WHOLE * timeSignature.numerator / timeSignature.denominator));
+  const toStep = (ticks) => Math.round(ticks / ticksPerStep);
 
   // --- reduce to one line: the top note of anything sounding together ------
-  // "Together" has to allow for a little slop, because a chord played on a
-  // keyboard is not three notes at the same tick — it is three notes within a
-  // few milliseconds of each other.
+  // "Together" allows a little slop: a chord played on a keyboard is three
+  // notes within a few milliseconds of each other, not three at one tick.
   const together = Math.max(1, Math.round(ticksPerQuarter / 16));
   const line = [];
   let chords = 0;
@@ -209,13 +223,31 @@ export function midiToBars(parsed, { system, keySignature, template = null }) {
     if (last && n.start - last.start <= together) {
       chords += 1;
       if (n.midi > last.midi) { last.midi = n.midi; last.velocity = n.velocity; }
-      last.duration = Math.max(last.duration, n.duration);
+      last.end = Math.max(last.end, n.start + n.duration);
       return;
     }
-    line.push({ start: n.start, duration: n.duration, midi: n.midi, velocity: n.velocity });
+    line.push({ start: n.start, end: n.start + n.duration, midi: n.midi, velocity: n.velocity });
   });
 
-  // --- notes and the gaps between them into bars ---------------------------
+  // --- onto the grid -------------------------------------------------------
+  // A note ends where the next begins if it overlaps it (legato playing), and
+  // a silence shorter than a sixteenth before the next note is articulation —
+  // the space around a detached note — so the note is held through it rather
+  // than every staccato phrase becoming rest-note-rest-note.
+  const placed = [];
+  line.forEach((n, i) => {
+    const start = toStep(n.start);
+    let end = Math.max(start + 1, toStep(n.end));
+    const next = line[i + 1];
+    if (next) {
+      const nextStart = toStep(next.start);
+      if (end > nextStart || nextStart - end < 2) end = Math.max(start + 1, nextStart);
+    }
+    if (placed.length && start < placed[placed.length - 1].end) return;   // collapsed onto the last
+    placed.push({ start, end, midi: n.midi, velocity: n.velocity });
+  });
+
+  // --- into bars -------------------------------------------------------------
   const bars = [];
   let previousBar = template;
   const barFor = (index) => {
@@ -227,59 +259,64 @@ export function midiToBars(parsed, { system, keySignature, template = null }) {
     return bars[index];
   };
 
-  const firstStart = line.length ? line[0].start : 0;
-  // An anacrusis — a melody starting mid-bar — would otherwise push everything
-  // into the wrong bar, so the whole line is shifted to start at a barline.
-  const origin = Math.floor(firstStart / ticksPerBar) * ticksPerBar;
-
+  // The music starts at the barline before its first note, so an upbeat is a
+  // rest and then the note, in the bar it belongs to.
+  const origin = placed.length ? Math.floor(placed[0].start / stepsPerBar) * stepsPerBar : 0;
   let previousEvent = null;
-  let cursor = firstStart;
   let rests = 0;
   let skipped = 0;
-  let clipped = 0;
+  let split = 0;
 
-  line.forEach((n) => {
-    // The gap since the last note ended is a rest, when it is long enough to
-    // be worth writing.  Shorter than the shortest note value it is
-    // articulation — the space around a detached note — and writing it would
-    // turn every staccato phrase into an unreadable rest-note-rest-note.
-    const gap = n.start - cursor;
-    if (gap > 0 && gap / ticksPerWhole >= SHORTEST) {
-      const bar = barFor(Math.floor((cursor - origin) / ticksPerBar));
-      const rest = blankEvent(previousEvent, {
-        is_rest: true, note_name: "", duration: snapDuration(gap / ticksPerWhole),
+  /** Write `from`..`to` (grid steps from the origin) as one note or a rest,
+   *  cut at every barline it crosses and spelled as written values. */
+  const write = (from, to, make) => {
+    let at = from;
+    let pieces = 0;
+    while (at < to) {
+      const barIndex = Math.floor(at / stepsPerBar);
+      const barEnd = (barIndex + 1) * stepsPerBar;
+      const upto = Math.min(to, barEnd);
+      const bar = barFor(barIndex);
+      spell(upto - at).forEach((duration) => {
+        const event = make(duration);
+        bar.events.push(event);
+        previousEvent = event;
+        pieces += 1;
       });
-      bar.events.push(rest);
-      previousEvent = rest;
-      rests += 1;
+      at = upto;
     }
+    return pieces;
+  };
+  const rest = (duration) => {
+    rests += 1;
+    return blankEvent(previousEvent, { is_rest: true, note_name: "", duration });
+  };
 
+  let cursor = 0;
+  placed.forEach((n) => {
+    const start = n.start - origin;
+    const end = n.end - origin;
+    if (start > cursor) write(cursor, start, rest);
     const token = midiToToken(n.midi, keySignature);
-    if (!token) { skipped += 1; cursor = n.start + n.duration; return; }
-    // A note may not outlast its own bar: the score has no ties, so a note
-    // written across a barline would sound for a length its notation does not
-    // show.  Clip it and say how often that happened.
-    const room = ticksPerBar - ((n.start - origin) % ticksPerBar);
-    const sounding = Math.min(n.duration, room);
-    if (sounding < n.duration) clipped += 1;
-
-    const bar = barFor(Math.floor((n.start - origin) / ticksPerBar));
-    const event = blankEvent(previousEvent, {
-      note_name: token.name,
-      is_rest: false,
-      duration: snapDuration(sounding / ticksPerWhole),
-      // The score's volume is on MIDI's own 0-127 scale, so velocity carries
-      // across unchanged — no rescaling, and nothing to round away.
-      volume: Math.max(0, Math.min(127, n.velocity)),
-    });
-    bar.events.push(event);
-    previousEvent = event;
-    cursor = n.start + n.duration;
+    if (!token) {
+      skipped += 1;
+      write(start, end, rest);
+    } else {
+      const pieces = write(start, end, (duration) => blankEvent(previousEvent, {
+        note_name: token.name,
+        is_rest: false,
+        duration,
+        // The score's volume is on MIDI's own 0-127 scale, so velocity carries
+        // across unchanged.
+        volume: Math.max(0, Math.min(127, n.velocity)),
+      }));
+      if (pieces > 1) split += 1;
+    }
+    cursor = end;
   });
+  // The last bar is filled to its barline, so it is a whole bar too.
+  if (cursor % stepsPerBar) write(cursor, Math.ceil(cursor / stepsPerBar) * stepsPerBar, rest);
 
-  // A trailing empty bar is an artefact of where the last note ended, not a
-  // bar of music, and the editor would show it as an empty stave.
-  while (bars.length > 1 && !bars[bars.length - 1].events.length) bars.pop();
   if (!bars.length) bars.push(blankBar(system, template));
 
   const report = {
@@ -288,7 +325,7 @@ export function midiToBars(parsed, { system, keySignature, template = null }) {
     rests,
     chords,
     skipped,
-    clipped,
+    split,
     tempoBpm: parsed.tempoBpm,
     timeSignature,
     tracks: parsed.trackCount,
@@ -305,7 +342,7 @@ export function describeImport(report) {
   if (report.tempoBpm) bits.push(`${report.tempoBpm} bpm`);
   if (report.rests) bits.push(`${report.rests} rest${report.rests === 1 ? "" : "s"}`);
   if (report.chords) bits.push(`${report.chords} chord note${report.chords === 1 ? "" : "s"} reduced to the top line`);
-  if (report.clipped) bits.push(`${report.clipped} note${report.clipped === 1 ? "" : "s"} clipped at a barline`);
+  if (report.split) bits.push(`${report.split} note${report.split === 1 ? "" : "s"} held across a barline, written as two`);
   if (report.skipped) bits.push(`${report.skipped} note${report.skipped === 1 ? "" : "s"} out of range and dropped`);
   return bits.join(" · ");
 }

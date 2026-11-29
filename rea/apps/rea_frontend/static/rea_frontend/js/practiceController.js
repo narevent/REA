@@ -26,23 +26,23 @@
  *  10  guess_multi        as 6 but multiple notes with generation options
  */
 
-import { AudioPlayer } from "./audioPlayer.js?v=184";
+import { AudioPlayer } from "./audioPlayer.js?v=185";
 import {
   PitchDetector, midiToName, getVoiceVibratoCents, getVoiceOnsetFloor,
-} from "./pitchDetector.js?v=184";
-import { API } from "./api.js?v=184";
+} from "./pitchDetector.js?v=185";
+import { API } from "./api.js?v=185";
 import {
   buildBarSteps, barsToFlat, barPitches, barDegrees, barDurationMs,
   vexKeyOf, shuffle, randInt, tempoOf, isMelodic,
-} from "./practiceData.js?v=184";
+} from "./practiceData.js?v=185";
 import {
   centsToScore, scoreGuessBar, scoreLabel,
-} from "./practiceScore.js?v=184";
-import { tuning } from "./difficulty.js?v=184";
-import { keyAccidentals, modeChordToVexKey, parseNoteToken, shiftNoteOctave } from "./notation.js?v=184";
-import { isSignedIn, loadNoteOctaves, saveNoteOctave } from "./account.js?v=184";
-import { vexClef } from "./components/staveLayout.js?v=184";
-import { AnswerStaff, naturalMidi, tokenStep, writtenName } from "./components/answerStaff.js?v=184";
+} from "./practiceScore.js?v=185";
+import { tuning } from "./difficulty.js?v=185";
+import { keyAccidentals, modeChordToVexKey, parseNoteToken, shiftNoteOctave } from "./notation.js?v=185";
+import { isSignedIn, loadNoteOctaves, saveNoteOctave } from "./account.js?v=185";
+import { vexClef } from "./components/staveLayout.js?v=185";
+import { AnswerStaff, naturalMidi, tokenStep, writtenName } from "./components/answerStaff.js?v=185";
 
 const TIMED_DEFAULT = 8;   // per-bar countdown (seconds)
 // Above this many rounds the per-round pips stop being readable (a 39-bar
@@ -219,6 +219,7 @@ export class PracticeController {
   /** Open a chapter against a lesson: render the deck + the score. */
   async openChapter(chapter, lesson) {
     this.stop();
+    this._leaveFocus();
     this.chapter = chapter;
     this.mode = PRACTICE_MODES[chapter.key] || null;
     this.lesson = lesson;
@@ -257,6 +258,52 @@ export class PracticeController {
     this._renderScoreVisual();
     this._showNotes();
     this._setLegend(this.chapter.instruct);
+  }
+
+  /** The deck's fold handle: a tap toggles, a flick down folds, up opens. */
+  _wireGrab(grab, foot) {
+    if (!grab || !foot) return;
+    const set = (folded) => {
+      foot.classList.toggle("is-folded", folded);
+      grab.setAttribute("aria-expanded", folded ? "false" : "true");
+    };
+    let y0 = null;
+    grab.addEventListener("pointerdown", (e) => { y0 = e.clientY; grab.setPointerCapture && grab.setPointerCapture(e.pointerId); });
+    grab.addEventListener("pointerup", (e) => {
+      if (y0 == null) return;
+      const dy = e.clientY - y0;
+      y0 = null;
+      if (Math.abs(dy) < 12) set(!foot.classList.contains("is-folded"));
+      else set(dy > 0);
+    });
+  }
+
+  // ---- focus mode ------------------------------------------------------------
+
+  /**
+   * An exercise, once started, takes the whole window: the header, the path
+   * line and the previous/next bar step aside so nothing but the music and its
+   * controls is left.  It is the app's own fullscreen, not the browser's —
+   * the tabs stay.  The cross in the deck, or Esc, brings everything back.
+   */
+  _enterFocus() {
+    if (document.body.classList.contains("exercise-focus")) return;
+    document.body.classList.add("exercise-focus");
+    this._focusKey = (e) => {
+      if (e.key !== "Escape" || document.querySelector(".curriculum-scrim:not([hidden])")) return;
+      this.stopSession();
+      this._leaveFocus();
+    };
+    document.addEventListener("keydown", this._focusKey);
+    // The stave lays itself out to the width it has, which just changed.
+    requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+  }
+
+  _leaveFocus() {
+    document.body.classList.remove("exercise-focus");
+    if (this._focusKey) document.removeEventListener("keydown", this._focusKey);
+    this._focusKey = null;
+    requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
   }
 
   /** True when the chapter practises the key model's scale degrees. */
@@ -357,6 +404,10 @@ export class PracticeController {
 
   stop() {
     this.running = false;
+    this._pitchGuard = null;
+    this._question = null;
+    this._multiHint = false;
+    this._closeAccidentalHint();
     this._singleRun = false;
     this._roundToken++;
     this.player.stop();
@@ -433,6 +484,9 @@ export class PracticeController {
             pips +
           "</div>" +
           '<div class="dh-avg"><b id="d-avg" class="empty">–</b><small>avg</small></div>' +
+          '<button type="button" class="dh-exit" id="d-exit" aria-label="Leave focus mode" title="Leave focus mode (Esc)">' +
+            '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>' +
+          "</button>" +
         "</div>" +
 
         // The staff itself is moved in below — it is a long-lived node the
@@ -445,6 +499,9 @@ export class PracticeController {
         "</div>" +
 
         '<div class="deck-foot">' +
+          // On a phone the band under the music can be folded away to the
+          // transport alone, and opened again, by its handle.
+          '<button type="button" class="deck-grab" id="d-grab" aria-label="Show or hide the exercise details" aria-expanded="true"><span></span></button>' +
           '<div class="deck-controls">' +
             '<button id="d-start" class="btn btn-primary">' + glyph("play", 14) + '<span>Start</span></button>' +
             '<button id="d-stop" class="btn" disabled>' + glyph("stop", 14) + '<span>Stop</span></button>' +
@@ -480,6 +537,8 @@ export class PracticeController {
       info.setAttribute("aria-expanded", open ? "true" : "false");
     });
     this.info.querySelector("#d-stop").addEventListener("click", () => this.stopSession());
+    this._wireGrab(this.info.querySelector("#d-grab"), this.info.querySelector(".deck-foot"));
+    this.info.querySelector("#d-exit").addEventListener("click", () => { this.stopSession(); this._leaveFocus(); });
     const replay = this.info.querySelector("#d-replay");
     if (replay) replay.addEventListener("click", () => this._replayAnswer());
     this._wireControlsExtras();
@@ -509,7 +568,7 @@ export class PracticeController {
     const replay = this.info.querySelector("#d-replay");
     if (start) start.disabled = running;
     if (stop) stop.disabled = !running;
-    if (replay) replay.disabled = !(this._lastAnswerBar != null && !running);
+    if (replay) replay.disabled = running ? !this._question : this._lastAnswerBar == null;
   }
 
   /**
@@ -549,7 +608,7 @@ export class PracticeController {
     const answers = this.info.querySelector("#cfg-answers");
     if (answers) answers.addEventListener("click", () => {
       const on = answers.classList.toggle("on");
-      if (on) this._renderAnswerKey(); else this._prompt(this._readyHint());
+      if (on) this._renderAnswerKey(); else this._prompt(this._readyHint(), { hint: true });
     });
     if (!this.mode || this.mode.key !== "listen") return;
     const rep = this.info.querySelector("#cfg-repeat");
@@ -629,7 +688,9 @@ export class PracticeController {
    *  the prompt element is routinely gone by the time the next round wants it
    *  — recreate it rather than silently writing nowhere (which is what left
    *  later rounds, and the timed modes' countdown readout, blank). */
-  _prompt(html) {
+  /** Say what to do now.  `hint` marks the idle instruction, which a phone
+   *  folds behind the info button; a round's own prompt is always shown. */
+  _prompt(html, { hint = false } = {}) {
     let el = this.info.querySelector("#d-prompt");
     if (!el) {
       const rep = this.info.querySelector("#d-report");
@@ -637,7 +698,9 @@ export class PracticeController {
       rep.innerHTML = '<div class="fb-prompt" id="d-prompt"></div>';
       el = rep.querySelector("#d-prompt");
     }
-    if (el) el.innerHTML = html;
+    if (!el) return;
+    el.classList.toggle("is-hint", hint);
+    el.innerHTML = html;
   }
 
   _report(html) {
@@ -734,9 +797,13 @@ export class PracticeController {
     const source = this._source();
     if (!source) return;
     const writing = this._isNoteWriting();
+    // A multi-note guess is answered by pointing at a note and saying how it
+    // is altered, so its options are drawn plain: an accidental printed on
+    // the stave would be half the answer given away.
+    const plain = writing || (this.mode && this.mode.key === "guess_multi");
     const drawOpts = {
-      keySignature: !writing || this._inKey(),
-      accidentals: !writing,
+      keySignature: !plain || this._inKey(),
+      accidentals: !plain,
     };
     if (this._usesKeyModel() && this.keyModel) {
       this.renderer = this.renderKeyModelNotation(this.keyModel, (idx) => this._onBarClick(idx), drawOpts);
@@ -755,6 +822,8 @@ export class PracticeController {
         this._markOctaves();
       };
       this.renderer.onNoteClick = (entry, event) => this._onNoteClick(entry, event);
+      this.renderer.onBarHover = (idx, rect) => this._onBarHover(idx, rect);
+      this.renderer.onPitchClick = (midi) => this._onPitchClick(midi);
     }
     this._lastAnswerBar = null;
     // A fresh stave: re-attach the focus handler and put back whatever the
@@ -987,6 +1056,7 @@ export class PracticeController {
       }
     }
 
+    this._enterFocus();
     this.running = true;
     this._singleRun = false;
     this.round = 0;
@@ -1155,7 +1225,7 @@ export class PracticeController {
           '</svg>' +
           '<div class="sum-score" style="color:' + ringColor + '">' + avg + '</div>' +
         '</div>' +
-        '<div class="sum-verdict">' + verdict + '</div>' +
+        '<div class="sum-verdict" data-i18n-ctx="verdict">' + verdict + '</div>' +
         '<div class="sum-sub">' + (passed ? "Completed" : "Score 70+ to complete") + '</div>' +
         '<div class="sum-pips">' + pips + '</div>' +
         '<div class="sum-actions">' +
@@ -1498,15 +1568,59 @@ export class PracticeController {
     this._setLegend("Listen, then click the bar you heard." + (timed ? " (" + TIMED_DEFAULT + "s)" : ""));
     this._prompt("Hear the hidden bar, click the one you heard. <b>" + (this.round + 1) + "/" + this.order.length + "</b>" +
       (timed ? ' <span class="cd" id="d-countdown">' + TIMED_DEFAULT + "s</span>" : ""));
-    this._roundToken++;          // invalidate any stale onStep(-1) from the previous round
-    this.player.stop();
-    const token = this._roundToken;
     const { steps } = barsToFlat(this.barSteps, [barIndex], this.renderer);
     this._clearAnswerMarks();
-    const ok = this.player.play(steps, {
-      onStep: (i) => { if (i < 0 && token === this._roundToken) this._awaitGuess(barIndex, timed); },
+    this._ask(steps, () => this._awaitGuess(barIndex, timed));
+  }
+
+  /**
+   * Play a guessing round's question, with the answer open from its first note.
+   *
+   * A student who recognises the bar on its second note should not have to sit
+   * through the rest of it to say so, so the answer is armed before the audio
+   * starts rather than when it ends.  Only the countdown of a timed round waits
+   * for the end (`_afterAsked`): the clock is for answering, not for listening.
+   * The question is kept on `_question` so Replay can play it again mid-round.
+   */
+  _ask(sched, arm) {
+    this._roundToken++;          // invalidate any stale onStep(-1) from the previous round
+    this.player.stop();
+    this._question = { sched, token: this._roundToken, asked: false, then: [] };
+    arm();
+    if (!this._playQuestion()) {
+      this.setStatus("Audio unavailable.");
+      this._question = null;
+      this._advance();
+    }
+    this._setControls(true);
+  }
+
+  /** Sound the current question (again).  Nothing on the stave moves. */
+  _playQuestion() {
+    const q = this._question;
+    if (!q) return false;
+    return this.player.play(q.sched, {
+      onStep: (i) => {
+        if (i >= 0 || q !== this._question || q.token !== this._roundToken) return;
+        if (q.asked) return;
+        q.asked = true;
+        q.then.splice(0).forEach((fn) => fn());
+      },
     });
-    if (!ok) { this.setStatus("Audio unavailable."); if (token === this._roundToken) this._advance(); }
+  }
+
+  /** Run `fn` once the question has been heard to the end the first time. */
+  _afterAsked(fn) {
+    const q = this._question;
+    if (!q || q.asked) fn(); else q.then.push(fn);
+  }
+
+  /** The round is answered: stop asking, and stop sounding the question. */
+  _answered() {
+    if (!this._question) return;
+    this._question = null;
+    this.player.stop();
+    this._setControls(this.running);
   }
 
   _awaitGuess(answerBar, timed) {
@@ -1515,6 +1629,7 @@ export class PracticeController {
     this._clickGuard = (idx) => {
       if (resolved || !this.running) return;
       resolved = true;
+      this._answered();
       this._stopCountdown();
       this._showNotes();
       this._markPick(idx);
@@ -1530,9 +1645,10 @@ export class PracticeController {
       this._setLegend("Guess: " + score + "/100 (correct bar " + (answerBar + 1) + ")");
       this._advanceAfter(1100);
     };
-    if (timed) this._startCountdown(() => {
+    if (timed) this._afterAsked(() => { if (!resolved) this._startCountdown(() => {
       if (resolved || !this.running) return;
       resolved = true;
+      this._answered();
       this._showNotes();
       this.scores.push(0);
       this._renderScore(); this._renderProgress();
@@ -1540,7 +1656,7 @@ export class PracticeController {
       this._feedback({ score: 0, verdict: "Miss", head: "Time up! Correct was bar " + (answerBar + 1), detail: "" });
       this._setLegend("Time up");
       this._advanceAfter(900);
-    });
+    }); });
   }
 
   // ---- 6/7. Guessing notes -------------------------------------------------
@@ -1595,9 +1711,6 @@ export class PracticeController {
     target.alteration = (target.key || target.step == null) ? 0 : target.midi - naturalMidi(target.step);
     this._lastAnswerBar = barIndex;
 
-    this._roundToken++;          // invalidate any stale onStep(-1) from the previous round
-    this.player.stop();
-    const token = this._roundToken;
     const { steps } = barsToFlat(this.barSteps, [barIndex], this.renderer);
     const single = steps.filter((s) => !s.isRest).slice(noteIdx, noteIdx + 1).map((s) => ({ ...s, startMs: 0 }));
     const sched = single.length ? single : steps.filter((s) => !s.isRest).slice(0, 1).map((s) => ({ ...s, startMs: 0 }));
@@ -1612,12 +1725,11 @@ export class PracticeController {
       this.answerStaff.reset();
     }
     this._setLegend("Hear the note, then write it on the staff." + (timed ? " (" + TIMED_DEFAULT + "s)" : ""));
-    this._prompt("Hear the note, write it on the staff above. <b>" + (this.round + 1) + "/" + this.order.length + "</b>" +
+    const inst = document.getElementById("instrument");
+    const playable = inst && !inst.hidden && inst.querySelector("[data-midi]");
+    this._prompt("Hear the note, write it on the staff above" + (playable ? " or play it below" : "") + ". <b>" + (this.round + 1) + "/" + this.order.length + "</b>" +
       (timed ? ' <span class="cd" id="d-countdown">' + TIMED_DEFAULT + "s</span>" : ""));
-    const ok = this.player.play(sched, {
-      onStep: (i) => { if (i < 0 && token === this._roundToken) this._awaitNoteGuess(target, timed); },
-    });
-    if (!ok) { this.setStatus("Audio unavailable."); if (token === this._roundToken) this._advance(); }
+    this._ask(sched, () => this._awaitNoteGuess(target, timed));
   }
 
   /**
@@ -1648,7 +1760,9 @@ export class PracticeController {
       + (target.key ? (keyMap["cdefgah"[((note.step % 7) + 7) % 7]] || 0) : note.alteration);
     const finish = (score, verdict, head, detail, picked) => {
       resolved = true;
+      this._answered();
       this._staffAnswer = null;
+      this._pitchGuard = null;
       this._clickGuard = null;
       this.scores.push(score);
       this._renderScore(); this._renderProgress();
@@ -1666,13 +1780,25 @@ export class PracticeController {
       this._setLegend("Note guess: " + (hit ? 100 : 0) + "/100");
       this._advanceAfter(1500);
     };
+    // A key or fret pressed on the instrument is the same answer, said as a
+    // pitch: right when it is the note that sounded, however it is spelled.
+    this._pitchGuard = (midi) => {
+      if (resolved || !this.running) return;
+      this._stopCountdown();
+      const hit = midi === target.midi;
+      this._markPitchResult(midi, target.midi, hit);
+      finish(hit ? 100 : 0, hit ? "Perfect" : "Miss",
+        "Note was " + playedName + " (" + said + ")", "You played " + midiToName(midi), null);
+      this._setLegend("Note guess: " + (hit ? 100 : 0) + "/100");
+      this._advanceAfter(1500);
+    };
     if (this.answerStaff) this.answerStaff.arm();
-    if (timed) this._startCountdown(() => {
+    if (timed) this._afterAsked(() => { if (!resolved) this._startCountdown(() => {
       if (resolved || !this.running) return;
       finish(0, "Miss", "Time up! Note was " + playedName + " (" + said + ")", "", null);
       this._setLegend("Time up");
       this._advanceAfter(1200);
-    });
+    }); });
   }
 
   // ---- 10. Guessing notes (multiple) ---------------------------------------
@@ -1844,13 +1970,8 @@ export class PracticeController {
     const wholeMs = (4 * 60000) / tempo;
     const noteMs = Math.max(200, Math.round(0.25 * wholeMs));
     const sched = question.map((qn, i) => ({ midi: qn.midi, isRest: false, startMs: i * noteMs, durationMs: noteMs, volume: 85, barIndex: -1, scoreGlobalIndex: -1 }));
-    this.player.stop();
     this._clearAnswerMarks();
-    const token = this._roundToken;
-    const ok = this.player.play(sched, {
-      onStep: (i) => { if (i < 0 && token === this._roundToken) this._awaitMultiGuess(question); },
-    });
-    if (!ok) { this.setStatus("Audio unavailable."); if (token === this._roundToken) this._advance(); }
+    this._ask(sched, () => this._awaitMultiGuess(question));
   }
 
   _awaitMultiGuess(question) {
@@ -1869,38 +1990,67 @@ export class PracticeController {
       const rep = this.info.querySelector("#d-prompt");
       if (rep) {
         rep.innerHTML = "Click bar for note <b>" + (guesses.length + 1) + "/" + question.length
-          + "</b><div class='mg-row'>" + cells + "</div>";
-        this._renderAccidentalPicker(rep);
+          + "</b> <span class='mg-tip'>" + (this._noHover() ? "tap a note to choose ♭ ♮ ♯" : "hover a note for ♭ ♯") + "</span>"
+          + "<div class='mg-row'>" + cells + "</div>";
       }
     };
-    this._armAccidental(0);
+    this._multiHint = true;
     renderProgress();
     const pickedBars = [];
-    this._clickGuard = (idx) => {
+    const pickedPitches = [];
+    this._pitchGuard = (midi) => {
       if (resolved || !this.running) return;
+      // Named the way the exercise names notes, so the feedback reads as one
+      // language: a degree and its alteration when the pitch has one.
+      const spelled = this._spellPitch(midi);
+      guesses.push({ degree: spelled ? spelled.degree : null, alteration: spelled ? spelled.alteration : 0, midi, barIndex: null });
+      pickedPitches.push(midi);
+      if (this.renderer && this.renderer.markPitch) this.renderer.markPitch(midi, "picked");
+      settle();
+    };
+    this._clickGuard = (idx, alt) => {
+      if (resolved || !this.running) return;
+      // On a screen without a pointer to hover with, a tap opens the hint
+      // instead, and the answer is the accidental tapped in it.
+      if (alt === undefined && this._noHover()) { this._openAccidentalHint(idx); return; }
       const degrees = barDegrees(this.barSteps[idx]);
-      const pitches = barPitches(this.barSteps[idx]);
-      // The accidental the student armed applies to this answer and no
+      // The accidental chosen in the hint applies to this answer and no
       // further, the way a written accidental applies to its own note.
-      const alteration = this._guessAlteration || 0;
+      const alteration = alt || 0;
+      const written = this._writtenMidi(idx);
       guesses.push({
         degree: degrees.length ? degrees[0] : null,
         alteration,
-        midi: pitches.length ? pitches[0] + alteration : null,
+        // Judged by what it sounds: B♭ and A♯ are the same answer.
+        midi: written != null ? written + alteration : null,
         barIndex: idx,
       });
-      this._armAccidental(0);
+      this._closeAccidentalHint();
       pickedBars.push(idx);
       this._markPick(idx);
+      settle();
+    };
+    const settle = () => {
       if (guesses.length >= question.length) {
         resolved = true;
+        this._multiHint = false;
+        this._pitchGuard = null;
+        this._answered();
         let correct = 0;
         question.forEach((a, i) => { if (same(guesses[i], a)) correct++; });
         const score = Math.round((correct / question.length) * 100);
         // Correct first, wrong second: one bar can be picked for more than one
         // note of the sequence, and a bar that was right once and wrong once
         // should end up reading as the mistake.
-        this._markMultiResults(pickedBars, guesses, question);
+        this._markMultiResults(pickedBars, guesses.filter((g) => g.barIndex != null),
+          question.filter((a, i) => guesses[i].barIndex != null));
+        if (this.renderer && this.renderer.markPitch) {
+          question.forEach((a, i) => {
+            const g = guesses[i];
+            if (g.barIndex != null) return;
+            this._markPitchResult(g.midi, a.midi, same(g, a));
+          });
+        }
         this.scores.push(score);
         this._renderScore(); this._renderProgress();
         const cells = question.map((a, i) => {
@@ -1925,37 +2075,91 @@ export class PracticeController {
   /**
    * The accidental a student can put on their answer.
    *
-   * A guessing round is answered by clicking a bar, which says a degree and
-   * nothing else — so a note between two degrees could be heard perfectly
-   * well and not be sayable.  These three buttons are the rest of the
-   * sentence: the fourth, the fourth sharpened, the fourth flattened.  Armed
-   * before the bar is clicked and spent on it, exactly as the editor's
-   * accidental palette behaves.
+   * The options on the stave are drawn plain, so a note between two of them
+   * could be heard perfectly well and not be sayable.  Hovering a note opens
+   * a small hint beside it — ♭ ♮ ♯ — and clicking one answers with that note,
+   * so altered: the fourth, the fourth sharpened, the fourth flattened.  A
+   * click on the note itself answers it as written.
    */
-  _renderAccidentalPicker(host) {
-    const row = document.createElement("div");
-    row.className = "mg-acc";
-    [[-1, "\u266d", "Flattened"], [0, "\u266e", "As it stands"], [1, "\u266f", "Sharpened"]]
-      .forEach(([value, glyph, title]) => {
+  _onBarHover(idx, rect) {
+    if (!this._multiHint || !this._clickGuard || this._noHover()) return;
+    clearTimeout(this._hintSwitch);
+    if (idx == null) { this._scheduleHintClose(); return; }
+    // The hint sits above its note, over the bars of the line above, so the
+    // pointer crosses another bar on its way up to it.  A hint already open
+    // waits a moment before following the pointer to a different bar.
+    const open = this._accHint && !this._accHint.hidden && this._accHintBar != null;
+    if (open && this._accHintBar !== idx) {
+      this._hintSwitch = setTimeout(() => this._openAccidentalHint(idx, rect), 400);
+      return;
+    }
+    this._openAccidentalHint(idx, rect);
+  }
+
+  /** True on a touch screen, where nothing can be hovered. */
+  _noHover() {
+    return !!(window.matchMedia && window.matchMedia("(hover: none)").matches);
+  }
+
+  _openAccidentalHint(idx, rect) {
+    rect = rect || (this.renderer && this.renderer.barRect && this.renderer.barRect(idx));
+    if (!rect) return;
+    clearTimeout(this._hintTimer);
+    let hint = this._accHint;
+    if (!hint) {
+      hint = document.createElement("div");
+      hint.className = "acc-hint";
+      hint.setAttribute("role", "group");
+      hint.setAttribute("aria-label", "Add an accidental");
+      [[-1, "\u266d", "Flat"], [0, "\u266e", "As written"], [1, "\u266f", "Sharp"]].forEach(([value, sign, title]) => {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "mg-acc-btn" + ((this._guessAlteration || 0) === value ? " is-on" : "");
-        button.textContent = glyph;
+        button.className = "acc-hint-btn";
+        button.textContent = sign;
         button.title = title;
         button.addEventListener("click", (e) => {
           e.stopPropagation();
-          this._armAccidental(value);
-          this._renderAccidentalPicker(host);
+          const bar = this._accHintBar;
+          this._closeAccidentalHint();
+          if (bar != null && this._clickGuard) this._clickGuard(bar, value);
         });
-        row.appendChild(button);
+        hint.appendChild(button);
       });
-    const old = host.querySelector(".mg-acc");
-    if (old) old.remove();
-    host.appendChild(row);
+      hint.addEventListener("mouseenter", () => { clearTimeout(this._hintTimer); clearTimeout(this._hintSwitch); });
+      hint.addEventListener("mouseleave", () => this._scheduleHintClose());
+      document.body.appendChild(hint);
+      this._accHint = hint;
+    }
+    this._accHintBar = idx;
+    hint.hidden = false;
+    const w = hint.offsetWidth || 120;
+    const x = Math.max(6, Math.min(window.innerWidth - w - 6, rect.left + rect.width / 2 - w / 2));
+    hint.style.left = x + "px";
+    hint.style.top = Math.max(6, rect.top - (hint.offsetHeight || 36) - 4) + "px";
   }
 
-  _armAccidental(value) {
-    this._guessAlteration = value;
+  _scheduleHintClose() {
+    clearTimeout(this._hintTimer);
+    this._hintTimer = setTimeout(() => this._closeAccidentalHint(), 350);
+  }
+
+  _closeAccidentalHint() {
+    clearTimeout(this._hintTimer);
+    clearTimeout(this._hintSwitch);
+    this._accHintBar = null;
+    if (this._accHint) this._accHint.hidden = true;
+  }
+
+  /** The pitch a bar's first note has as drawn on a plain stave: its line or
+   *  space, with the key signature but without the note's own accidental. */
+  _writtenMidi(barIndex) {
+    const pitches = barPitches(this.barSteps[barIndex]);
+    const step = tokenStep(parseNoteToken(this._barNoteNames(barIndex)[0]));
+    if (step == null) return pitches.length ? pitches[0] : null;
+    const letter = "cdefgab"[((step % 7) + 7) % 7];
+    const key = this._barKey(barIndex);
+    const keyMap = key ? keyAccidentals(key) : {};
+    return naturalMidi(step) + (keyMap[letter] || keyMap[letter === "b" ? "h" : letter] || 0);
   }
 
   /** Colour every bar picked during a multi-note round by whether the note it
@@ -2650,7 +2854,7 @@ export class PracticeController {
             '<circle cx="20" cy="20" r="17" class="fb-r-fg" style="stroke-dasharray:' + (2 * Math.PI * 17) + ";stroke-dashoffset:" + (2 * Math.PI * 17 * (1 - score / 100)) + '"></circle></svg>' +
             '<span class="fb-r-val">' + score + "</span>" +
           "</div>" +
-          '<div class="fb-verdict ' + cls + '">' + verdict + "</div>" +
+          '<div class="fb-verdict ' + cls + '" data-i18n-ctx="verdict">' + verdict + "</div>" +
         "</div>" +
         '<div class="fb-body">' +
           '<div class="fb-head">' + head + "</div>" +
@@ -2661,10 +2865,35 @@ export class PracticeController {
     );
   }
 
+  // ---- the instrument -----------------------------------------------------
+
+  /**
+   * A key or fret pressed.  While a note question stands it is the answer;
+   * otherwise it just sounds, so the instrument can be tried out between
+   * rounds without starting anything.
+   */
+  _onPitchClick(midi) {
+    if (this._pitchGuard) { this._pitchGuard(midi); return true; }
+    if (this.running) return false;
+    this.player.play([{ midi, isRest: false, startMs: 0, durationMs: 700, volume: 90 }]);
+    return false;
+  }
+
+  /** Show a pitch answer on the instrument: the key played, and the right one. */
+  _markPitchResult(played, answer, hit) {
+    const r = this.renderer;
+    if (!r || !r.markPitch) return;
+    r.markPitch(played, hit ? "correct" : "wrong");
+    if (!hit && answer != null) r.markPitch(answer, "correct");
+  }
+
   // ---- replay (browse answers) -------------------------------------------
 
   _replayAnswer() {
-    if (this._lastAnswerBar == null) return;
+    // Mid-round, Replay asks the question again — without lighting up the bar,
+    // which would be the answer.  Between rounds it plays the last answer.
+    if (this.running && this._question) { this._playQuestion(); return; }
+    if (this.running || this._lastAnswerBar == null) return;
     this._playBar(this._lastAnswerBar);
   }
 

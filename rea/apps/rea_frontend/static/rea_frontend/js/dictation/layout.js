@@ -16,8 +16,8 @@
  * belongs to.
  */
 
-import { resolveVexFlow } from "../components/staveLayout.js?v=184";
-import * as S from "./score.js?v=184";
+import { resolveVexFlow } from "../components/staveLayout.js?v=185";
+import * as S from "./score.js?v=185";
 
 export const METRICS = {
   margin: 14,          // left and right
@@ -270,6 +270,7 @@ export function renderScore(container, score, opts = {}) {
     return null;
   }
   const width = Math.max(360, opts.width || container.clientWidth || 900);
+  const look = S.layoutOf(score);
   const list = staffOffsets(score);
   const nameWidth = opts.showNames === false ? 0 : (list.some((s) => s.part.name) ? METRICS.nameWidth : 0);
 
@@ -283,8 +284,9 @@ export function renderScore(container, score, opts = {}) {
     });
     let min = 0;
     try { min = all.length ? formatter.preCalculateMinTotalWidth(all) : 0; } catch (e) { min = 120; }
-    // Room to breathe: a minimum-width measure reads as a cramped one.
-    return Math.max(METRICS.minMeasure, Math.round(min * 1.35 + 34));
+    // Room to breathe: a minimum-width measure reads as a cramped one.  The
+    // teacher's note spacing scales the breathing room, not the notes.
+    return Math.max(METRICS.minMeasure, Math.round((min * 1.35 + 34) * look.spacing));
   });
 
   // --- Into systems --------------------------------------------------------
@@ -299,7 +301,8 @@ export function renderScore(container, score, opts = {}) {
   score.measures.forEach((_, mi) => {
     if (!current) startSystem();
     const appended = headWidth(score, mi, current.measures.length === 0);
-    if (current.measures.length && current.used + widths[mi] + appended > current.lineWidth) {
+    const full = look.barsPerRow > 0 && current.measures.length >= look.barsPerRow;
+    if (current.measures.length && (full || current.used + widths[mi] + appended > current.lineWidth)) {
       systems.push(current);
       startSystem();
     }
@@ -317,7 +320,7 @@ export function renderScore(container, score, opts = {}) {
     // mark, the endings and the phrase brackets stay clear of them.
     cursorY += Math.max(0, system.vertical.above - 20);
     system.top = cursorY;
-    cursorY += system.vertical.height + METRICS.systemGap;
+    cursorY += system.vertical.height + look.systemGap;
   });
   const height = cursorY + 20;
   const renderer = new VF.Renderer(container, VF.Renderer.Backends.SVG);
@@ -338,9 +341,14 @@ export function renderScore(container, score, opts = {}) {
     const last = si === systems.length - 1;
     // Stretched to the line, except a short last system, which is left at
     // its natural width rather than pulled thin across the page.
+    // With stretching off every line keeps its natural width (squeezed only if
+    // it would run off the page), and may be centred.
     const natural = system.measures.reduce((sum, m) => sum + m.natural + m.head, 0);
-    const stretch = (last && natural < system.lineWidth * 0.66) ? 1 : (system.lineWidth / natural);
+    const stretch = !look.stretch
+      ? Math.min(1, system.lineWidth / natural)
+      : (last && natural < system.lineWidth * 0.66) ? 1 : (system.lineWidth / natural);
     let x = system.left;
+    if (look.center) x += Math.max(0, Math.round((system.lineWidth - natural * stretch) / 2));
     const systemInfo = { index: si, top, bottom: top + system.vertical.height, measures: [], staves: {} };
     layout.systems.push(systemInfo);
 

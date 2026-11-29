@@ -13,7 +13,7 @@
 
 import {
   NOTEHEAD_REACH, drawScore, durationToType, noteHeadYs, resolveVexFlow,
-} from "./staveLayout.js?v=184";
+} from "./staveLayout.js?v=185";
 
 /** Accuracy bands for `setNoteAccuracy`.  The thresholds match the per-note
  *  chips in the feedback row, so the stave and the report agree. */
@@ -239,15 +239,29 @@ export class NotationRenderer {
         this.onBarContext(idx, e);
       });
 
+      // `onBarHover(idx, rect)` lets a page hang something off the bar under
+      // the pointer (a guessing round's accidental hint); null when it leaves.
+      let hovered = null;
+      const announce = (idx) => {
+        if (idx === hovered) return;
+        hovered = idx;
+        if (!this.onBarHover) return;
+        const g = idx != null ? staveGroups[idx] : null;
+        this.onBarHover(g ? idx : null, g ? g.getBoundingClientRect() : null);
+      };
+      this.barRect = (idx) => (staveGroups[idx] ? staveGroups[idx].getBoundingClientRect() : null);
+
       this.container.addEventListener("mousemove", (e) => {
         if (!this._ownsStage()) return;
         const idx = hitTest(e.clientX, e.clientY);
         staveGroups.forEach((g) => g && g.classList.remove("vf-bar-hover"));
         if (idx != null && staveGroups[idx]) staveGroups[idx].classList.add("vf-bar-hover");
+        announce(idx);
       });
 
       this.container.addEventListener("mouseleave", () => {
         staveGroups.forEach((g) => g && g.classList.remove("vf-bar-hover"));
+        announce(null);
       });
     }
 

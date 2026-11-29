@@ -194,6 +194,21 @@ const GERMAN_TO_VEX_ROOT = {
 };
 
 /**
+ * A key as a student reads it: "Cis-dur" is "C♯ major", "B-mol" is
+ * "B♭ minor", "H-dur" is "B major".  The library names its keys the German
+ * way; nothing a student sees should.  A name it does not recognise is
+ * returned as it is.
+ */
+export function keyDisplayName(name) {
+  const m = /^([A-Za-z]+)[-_ ](dur|mol|major|minor)$/i.exec(String(name || "").trim());
+  if (!m) return name || "";
+  const vex = GERMAN_TO_VEX_ROOT[m[1].toLowerCase()];
+  if (!vex) return name;
+  const root = vex[0] + vex.slice(1).replace("#", "\u266f").replace("b", "\u266d");
+  return root + (/^(dur|major)$/i.test(m[2]) ? " major" : " minor");
+}
+
+/**
  * Convert a `music_mode_chord` ("G_Major" / "As_Minor") to a VexFlow key name.
  * Returns "" if the chord is empty/unknown.
  */

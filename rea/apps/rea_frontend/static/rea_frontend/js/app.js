@@ -11,38 +11,40 @@
  * kept to a minimum.
  */
 
-import { API } from "./api.js?v=184";
-import { renderLessonNotation } from "./views/lessonView.js?v=184";
-import { renderScaleNotation } from "./views/scaleView.js?v=184";
-import { renderLessonNumeric, renderScaleNumeric } from "./views/numericView.js?v=184";
+import { API } from "./api.js?v=185";
+import { renderLessonNotation } from "./views/lessonView.js?v=185";
+import { renderScaleNotation } from "./views/scaleView.js?v=185";
+import { renderLessonNumeric, renderScaleNumeric } from "./views/numericView.js?v=185";
 import {
   renderLessonInstrument, renderScaleInstrument, resetRenderer as resetInstrument,
-} from "./views/instrumentView.js?v=184";
-import { pairRenderers } from "./components/pairedRenderer.js?v=184";
-import { DictationPractice } from "./dictation/practice.js?v=184";
-import { SoundcheckView } from "./views/soundcheckView.js?v=184";
-import { AudioPlayer } from "./audioPlayer.js?v=184";
-import { PracticeController } from "./practiceController.js?v=184";
-import { loadAccount, currentAccount, recordServerSession } from "./account.js?v=184";
+} from "./views/instrumentView.js?v=185";
+import { pairRenderers } from "./components/pairedRenderer.js?v=185";
+import { DictationPractice } from "./dictation/practice.js?v=185";
+import { SoundcheckView } from "./views/soundcheckView.js?v=185";
+import { AudioPlayer } from "./audioPlayer.js?v=185";
+import { PracticeController } from "./practiceController.js?v=185";
+import { loadAccount, currentAccount, recordServerSession } from "./account.js?v=185";
 import {
   CHAPTERS, loadProgress, saveProgress, recordSession,
   isUnlocked, completedCount, PASS_THRESHOLD,
-} from "./chapters.js?v=184";
+} from "./chapters.js?v=185";
 import {
   AREAS, AREA_BY_ID, contextFor, kindOf, isPractisable, defaultCategory, setDictations,
   categoryByUid, firstCategory, pathOf, neighbourCategory,
-} from "./curriculum.js?v=184";
-import { createNav } from "./curriculumNav.js?v=184";
+} from "./curriculum.js?v=185";
+import { createNav } from "./curriculumNav.js?v=185";
 import {
   DIFFICULTIES, DIFFICULTY_LABELS, getDifficulty, setDifficulty,
   adoptAccountDifficulty,
-} from "./difficulty.js?v=184";
+} from "./difficulty.js?v=185";
 import {
   TEMPO_SCALES, tempoLabel, getTempoScale, setTempoScale,
-} from "./tempo.js?v=184";
+} from "./tempo.js?v=185";
 // Shared with the score editor's tree, so both call the same thing by the
 // same name.
-import { absPartKey, absPartLabel } from "./lessonNaming.js?v=184";
+import { absPartKey, absPartLabel } from "./lessonNaming.js?v=185";
+import { keyDisplayName } from "./notation.js?v=185";
+import { dragToDismiss, swipe } from "./gestures.js?v=185";
 
 const status = document.getElementById("status");
 const footerHint = document.getElementById("footer-hint");
@@ -387,14 +389,15 @@ function computeAbsComboSubgroups(cat, lessons) {
   return cfg.options.filter((o) => present.has(o.value));
 }
 
-// Pedagogical key ordering — the circle-of-fifths-ish order shown in the
-// outline (sharp side → natural → flat side).  Keys whose name isn't listed
-// keep their fallback id ordering.
+// Keys around the circle of fifths: the key with no accidentals first, then
+// one sharp more at each step (G, D, A, E, B, F♯, C♯), then one flat more at
+// each step (F, B♭, E♭, A♭, D♭, G♭, C♭) — the order a musician counts a key
+// signature in.  Keys whose name isn't listed keep their fallback order.
 const KEY_ORDER = [
-  "Cis-dur", "Fis-dur", "H-dur", "E-dur", "A-dur", "D-dur", "G-dur",
-  "C-dur", "F-dur", "B-dur", "Es-dur", "As-dur", "Des-dur", "Ges-dur", "Ces-dur",
-  "Ais-mol", "Dis-mol", "Gis-mol", "Cis-mol", "Fis-mol", "H-mol", "E-mol",
-  "A-mol", "D-mol", "G-mol", "C-mol", "F-mol", "B-mol", "Es-mol", "As-mol",
+  "C-dur", "G-dur", "D-dur", "A-dur", "E-dur", "H-dur", "Fis-dur", "Cis-dur",
+  "F-dur", "B-dur", "Es-dur", "As-dur", "Des-dur", "Ges-dur", "Ces-dur",
+  "A-mol", "E-mol", "H-mol", "Fis-mol", "Cis-mol", "Gis-mol", "Dis-mol", "Ais-mol",
+  "D-mol", "G-mol", "C-mol", "F-mol", "B-mol", "Es-mol", "As-mol",
 ];
 
 function keyOrderKey(name) {
@@ -663,12 +666,11 @@ function setView(value) {
 /**
  * The instrument under the stave, when one is chosen — or nothing.
  *
- * Not in a chapter that draws the exercise without accidentals: a key on a
- * keyboard *is* a sharp or a natural, so the instrument would print the very
- * answer the plain stave is hiding.
+ * It marks no notes of its own, so it gives nothing away in any chapter: it
+ * is a second way to answer, not a second copy of the score.
  */
 function instrumentUnder(opts, draw) {
-  if (getView() === "score" || (opts && opts.accidentals === false)) {
+  if (getView() === "score") {
     resetInstrument();
     return null;
   }
@@ -770,8 +772,8 @@ async function ensureLesson() {
   if (!state.lessons.length) {
     // The chosen formula has no lesson for this key; keep the previous lesson
     // if any so the app stays usable, and warn the user.
-    if (!state.contextLesson) setStatus("No lessons for " + formula + " in " + state.contextKey.name + ".");
-    else setStatus("No lessons for " + formula + " in " + state.contextKey.name + " — showing " + state.contextLesson.formula_name + ".");
+    if (!state.contextLesson) setStatus("No lessons for " + formula + " in " + keyDisplayName(state.contextKey.name) + ".");
+    else setStatus("No lessons for " + formula + " in " + keyDisplayName(state.contextKey.name) + " — showing " + state.contextLesson.formula_name + ".");
     return;
   }
   // The curriculum's leaf level for relative mono is the lesson `variant`:
@@ -861,7 +863,7 @@ async function ensureRelPolyLesson() {
   const pool = inPart.length ? inPart : state.polyLessons;
   if (!pool.length) {
     state.contextLesson = null;
-    setStatus("No poly lessons for " + cat + " in " + state.contextKey.name + ".");
+    setStatus("No poly lessons for " + cat + " in " + keyDisplayName(state.contextKey.name) + ".");
     return;
   }
   state.contextLesson = await API.getLesson(pool[0].id);
@@ -1444,7 +1446,7 @@ function keyOptions() {
   return state.keys
     .filter((k) => k.mode === mode)
     .sort((a, b) => keyOrderKey(a.name) - keyOrderKey(b.name))
-    .map((k) => ({ value: String(k.id), label: k.name }));
+    .map((k) => ({ value: String(k.id), label: keyDisplayName(k.name) }));
 }
 
 function keyValue() { return state.contextKey ? String(state.contextKey.id) : ""; }
@@ -1703,6 +1705,25 @@ const nav = createNav({
     setStatus(tempoLabel(getTempoScale()));
   },
 });
+
+// A flick sideways across the exercise moves to the next or previous one, the
+// way pages turn — but never in the middle of one, where a stray swipe would
+// throw away the round being played.
+{
+  const session = document.getElementById("view-session");
+  const turn = (dir) => {
+    if (practice.running || document.body.classList.contains("exercise-focus")) return;
+    if (dir > 0 ? !nav.hasNext() : !nav.hasPrev()) return;
+    session.classList.remove("turn-next", "turn-prev");
+    void session.offsetWidth;
+    session.classList.add(dir > 0 ? "turn-next" : "turn-prev");
+    if (dir > 0) nav.goNext(); else nav.goPrev();
+  };
+  if (session) {
+    swipe(session, { onLeft: () => turn(1), onRight: () => turn(-1) });
+    session.addEventListener("animationend", () => session.classList.remove("turn-next", "turn-prev"));
+  }
+}
 /** Build one multi-select dropdown control: a compact pill trigger (label +
  *  selection count) and a popover panel of checkboxes, optionally split into
  *  labelled groups (used for Tonality's Major/Minor split).  `groups` is
@@ -1756,9 +1777,9 @@ function comboSelectorsHTML(prefix) {
     [{ key: "all", label: "All" }, { key: "none", label: "None" }]);
 
   const majors = state.comboKeys.filter((k) => k.mode === "Major")
-    .map((k) => ({ value: k.id, label: k.name, checked: !!state.comboSelected[k.id] }));
+    .map((k) => ({ value: k.id, label: keyDisplayName(k.name), checked: !!state.comboSelected[k.id] }));
   const minors = state.comboKeys.filter((k) => k.mode === "Minor")
-    .map((k) => ({ value: k.id, label: k.name, checked: !!state.comboSelected[k.id] }));
+    .map((k) => ({ value: k.id, label: keyDisplayName(k.name), checked: !!state.comboSelected[k.id] }));
   const keyHtml = comboDropdownHTML(prefix, "combo-key", "Tonality",
     [{ label: "Major", items: majors }, { label: "Minor", items: minors }],
     [{ key: "all-major", label: "All major" }, { key: "all-minor", label: "All minor" }, { key: "none", label: "None" }]);
@@ -2148,7 +2169,7 @@ function onSessionComplete(chapter, avg) {
     context: {
       system: state.system,
       texture: state.texture,
-      keyName: state.contextKey ? (state.contextKey.name || "") : "",
+      keyName: state.contextKey ? keyDisplayName(state.contextKey.name || "") : "",
       formula: lessonContextLabel(),
     },
   });
@@ -2219,6 +2240,8 @@ if (menuBtn) {
   if (panel) panel.addEventListener("click", (e) => {
     if (e.target.closest("a, button")) closeMenu(); else e.stopPropagation();
   });
+  // …and pushed back up, it goes.
+  if (panel) dragToDismiss(panel, { onClose: closeMenu, direction: "up" });
 }
 
 // There is no chapter map to go back to any more, so the brand opens the

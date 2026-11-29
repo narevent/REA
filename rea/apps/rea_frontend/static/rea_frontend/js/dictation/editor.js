@@ -15,14 +15,14 @@
  * panel are built in `ui.js` from the state kept here.
  */
 
-import { AudioPlayer } from "../audioPlayer.js?v=184";
-import * as S from "./score.js?v=184";
+import { AudioPlayer } from "../audioPlayer.js?v=185";
+import * as S from "./score.js?v=185";
 import {
   eventAt, measureAt, paintState, renderScore, stepAt, stepY, tickX,
-} from "./layout.js?v=184";
-import { readMusicXml, unzipMxl, writeMusicXml } from "./musicxml.js?v=184";
-import { schedule } from "./playback.js?v=184";
-import { buildPalette, buildPanel, buildToolbar, openDialog } from "./ui.js?v=184";
+} from "./layout.js?v=185";
+import { readMusicXml, unzipMxl, writeMusicXml } from "./musicxml.js?v=185";
+import { schedule } from "./playback.js?v=185";
+import { buildPalette, buildPanel, buildToolbar, openDialog } from "./ui.js?v=185";
 
 const API = "/api/dictation-scores/";
 const DURATION_KEYS = { 1: "64", 2: "32", 3: "16", 4: "8", 5: "q", 6: "h", 7: "w" };
@@ -56,8 +56,21 @@ async function request(method, url, body) {
 }
 
 export class DictationEditor {
-  constructor() {
-    this.dom = {
+  /**
+   * @param {object} [opts]
+   * @param {object} [opts.dom]   the elements to draw into, when not the
+   *   dictation editor page's own (`palette`, `toolbar`, `canvas`, `status`;
+   *   the rest may be left out)
+   * @param {string} [opts.mode]  "student": the editor as an answer sheet —
+   *   notes only, the score's frame (measures, parts, keys, time, phrases)
+   *   fixed, nothing saved to the server
+   * @param {function} [opts.onChange]  called after every edit
+   */
+  constructor(opts = {}) {
+    this.mode = opts.mode || "teacher";
+    this.student = this.mode === "student";
+    this.onChange = opts.onChange || null;
+    this.dom = opts.dom || {
       palette: document.getElementById("dz-palette"),
       toolbar: document.getElementById("dz-toolbar"),
       canvas: document.getElementById("dz-canvas"),
@@ -69,7 +82,7 @@ export class DictationEditor {
       help: document.getElementById("dz-help"),
       helpToggle: document.getElementById("dz-help-toggle"),
     };
-    this.player = new AudioPlayer();
+    this.player = opts.player || new AudioPlayer();
     this.playing = false;
     this.playingId = null;
     this.tempoScale = 1;
@@ -83,6 +96,40 @@ export class DictationEditor {
     this.lastWritten = null;
     this.newDocument();
     this.bind();
+  }
+
+  /** Student mode: answer on `score`, whose frame stays as it is given. */
+  loadAnswer(score) {
+    this.doc.score = S.normalise(score);
+    this.frameMeasures = this.doc.score.measures.length;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.selection = { ids: [], pitch: null, measures: null };
+    this.input = Object.assign(this.input, { on: false, cursor: null, alter: null, voice: 0 });
+    this.marks = null;
+    this.renderAll();
+  }
+
+  /** Paint a marking over the answer: event id -> "right" | "half" | "wrong" | "extra". */
+  showMarks(marks) {
+    this.marks = marks || null;
+    this.paintMarks();
+  }
+
+  paintMarks() {
+    if (!this.layout) return;
+    this.layout.events.forEach((entry, id) => {
+      if (!entry.el) return;
+      ["right", "half", "wrong", "extra"].forEach((k) => entry.el.classList.remove(`dz-mark-${k}`));
+      const kind = this.marks && this.marks.get(id);
+      if (kind) entry.el.classList.add(`dz-mark-${kind}`);
+    });
+  }
+
+  /** Whether an edit to the score's structure is allowed here. */
+  frameLocked() {
+    if (this.student) this.status("The measures are set by the dictation — write the notes in them.", "warn");
+    return this.student;
   }
 
   // ---- the document -------------------------------------------------------
@@ -299,6 +346,11 @@ export class DictationEditor {
     const before = this.snapshot();
     const result = fn(this.doc.score);
     if (result === false) return false;
+    // An answer sheet keeps the dictation's measures: a note written past the
+    // end does not grow the score.
+    if (this.student && this.frameMeasures && this.doc.score.measures.length > this.frameMeasures) {
+      this.doc.score.measures.length = this.frameMeasures;
+    }
     S.normalise(this.doc.score);
     if (this.snapshot() === before) return false;
     this.undoStack.push({ label, state: before });
@@ -306,7 +358,9 @@ export class DictationEditor {
     this.redoStack = [];
     this.dirty = true;
     this.pruneSelection();
+    this.marks = null;
     this.renderAll();
+    if (this.onChange) this.onChange(this.doc.score);
     return true;
   }
 
@@ -438,6 +492,11 @@ export class DictationEditor {
     while (tick >= S.measureTicks(score, mi)) {
       tick -= S.measureTicks(score, mi);
       mi += 1;
+      if (mi >= score.measures.length && this.student) {
+        // An answer sheet ends where the dictation does.
+        this.status("That is the end of the dictation.");
+        return;
+      }
       if (mi >= score.measures.length) {
         // Writing off the end of the score adds a measure, as MuseScore does.
         score.measures.push({ staves: {} });
@@ -852,17 +911,32 @@ export class DictationEditor {
     });
   }
 
+  setPickup(ticks) {
+    this.change(ticks > 0 ? "pickup" : "remove pickup", (score) => S.setPickup(score, ticks));
+    this.selection = { ids: [], pitch: null, measures: null };
+    this.status(ticks > 0 ? "The first measure is a pickup now." : "No pickup.");
+    this.renderAll();
+  }
+
+  /** The page layout: bars per line, spacing, stretching — see `S.layoutOf`. */
+  setLayout(props) {
+    this.change("page layout", (score) => { score.layout = Object.assign({}, score.layout || {}, props); });
+  }
+
   addMeasures(count = 1) {
+    if (this.frameLocked()) return;
     this.change("add measures", (score) => S.insertMeasures(score, score.measures.length, count));
     this.status(`Added ${count} measure${count === 1 ? "" : "s"}.`);
   }
 
   insertMeasure() {
+    if (this.frameLocked()) return;
     const { from } = this.targetMeasures();
     this.change("insert measure", (score) => S.insertMeasures(score, from, 1));
   }
 
   deleteMeasures() {
+    if (this.frameLocked()) return;
     const { from, to } = this.targetMeasures();
     const ok = this.change("delete measures", (score) => S.deleteMeasures(score, from, to));
     if (ok === false) this.status("A score keeps at least one measure.", "warn");
@@ -1036,14 +1110,16 @@ export class DictationEditor {
   }
 
   renderAll() {
-    this.dom.title.value = this.doc.title || "";
-    this.dom.composer.value = this.doc.composer || "";
-    this.dom.saved.textContent = this.dirty ? "Unsaved changes" : (this.doc.id ? "Saved" : "Not saved yet");
-    this.dom.saved.classList.toggle("is-dirty", this.dirty);
+    if (this.dom.title) this.dom.title.value = this.doc.title || "";
+    if (this.dom.composer) this.dom.composer.value = this.doc.composer || "";
+    if (this.dom.saved) {
+      this.dom.saved.textContent = this.dirty ? "Unsaved changes" : (this.doc.id ? "Saved" : "Not saved yet");
+      this.dom.saved.classList.toggle("is-dirty", this.dirty);
+    }
     this.renderScoreView();
     this.renderToolbar();
     buildPalette(this.dom.palette, this);
-    buildPanel(this.dom.panel, this);
+    if (this.dom.panel) buildPanel(this.dom.panel, this);
   }
 
   /** A selection changed: repaint and rebuild the panels, no relayout. */
@@ -1052,7 +1128,7 @@ export class DictationEditor {
     this.drawOverlays();
     this.renderToolbar();
     buildPalette(this.dom.palette, this);
-    buildPanel(this.dom.panel, this);
+    if (this.dom.panel) buildPanel(this.dom.panel, this);
   }
 
   renderToolbar() {
@@ -1064,6 +1140,7 @@ export class DictationEditor {
     const phrases = this.doc.phrases.map((p, i) => Object.assign({ number: i + 1, selected: p.id === this.selectedPhrase }, p));
     this.layout = renderScore(this.dom.canvas, this.doc.score, Object.assign({ width, phrases }, this.stateForPaint()));
     this.drawOverlays();
+    this.paintMarks();
   }
 
   /** The note-input cursor and the selected measures, over the drawing. */
@@ -1105,6 +1182,7 @@ export class DictationEditor {
   }
 
   status(message, tone = "") {
+    if (!this.dom.status) return;
     this.dom.status.textContent = message;
     this.dom.status.dataset.tone = tone;
   }
@@ -1223,9 +1301,9 @@ export class DictationEditor {
       this.status("Note input: type A–G, or click on the staff to write.");
     });
 
-    this.dom.title.addEventListener("input", () => { this.doc.title = this.dom.title.value; this.dirty = true; this.dom.saved.textContent = "Unsaved changes"; });
-    this.dom.composer.addEventListener("input", () => { this.doc.composer = this.dom.composer.value; this.dirty = true; this.dom.saved.textContent = "Unsaved changes"; });
-    this.dom.helpToggle.addEventListener("click", () => { this.dom.help.hidden = !this.dom.help.hidden; });
+    if (this.dom.title) this.dom.title.addEventListener("input", () => { this.doc.title = this.dom.title.value; this.dirty = true; this.dom.saved.textContent = "Unsaved changes"; });
+    if (this.dom.composer) this.dom.composer.addEventListener("input", () => { this.doc.composer = this.dom.composer.value; this.dirty = true; this.dom.saved.textContent = "Unsaved changes"; });
+    if (this.dom.helpToggle) this.dom.helpToggle.addEventListener("click", () => { this.dom.help.hidden = !this.dom.help.hidden; });
 
     document.addEventListener("keydown", (e) => this.onKey(e));
   }
@@ -1252,7 +1330,10 @@ export class DictationEditor {
     const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key;
-    if (mod && key.toLowerCase() === "s") { e.preventDefault(); this.save(); return; }
+    // An embedded editor listens only while its sheet is on screen: the page
+    // around it has keys of its own.
+    if (this.student && !(this.dom.canvas.isConnected && this.dom.canvas.offsetParent)) return;
+    if (mod && key.toLowerCase() === "s") { e.preventDefault(); if (!this.student) this.save(); return; }
     if (typing) return;
     if (document.querySelector(".ed-ask-scrim")) return;
 
@@ -1278,7 +1359,7 @@ export class DictationEditor {
     }
     if (mod) return false;
 
-    if (key === "?") { this.dom.help.hidden = !this.dom.help.hidden; return true; }
+    if (key === "?") { if (this.dom.help) this.dom.help.hidden = !this.dom.help.hidden; return true; }
     if (key === " ") { this.play(); return true; }
     if (key === "Escape") {
       if (this.input.on) this.stopInput();
@@ -1358,7 +1439,11 @@ export class DictationEditor {
   }
 }
 
-const editor = new DictationEditor();
-editor.boot();
-// For the browser console, and for checking the editor from outside it.
-window.__dictationEditor = editor;
+// The editor page boots itself; anywhere else (the practice view's answer
+// sheet) this module is a class to make editors from.
+if (document.getElementById("dz-canvas")) {
+  const editor = new DictationEditor();
+  editor.boot();
+  // For the browser console, and for checking the editor from outside it.
+  window.__dictationEditor = editor;
+}

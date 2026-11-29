@@ -7,8 +7,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{% static 'rea_frontend/css/main.css' %}?v=184" />
-  <link rel="stylesheet" href="{% static 'rea_frontend/css/dictation.css' %}?v=184" />
+  <link rel="stylesheet" href="{% static 'rea_frontend/css/main.css' %}?v=185" />
+  {# The editor's styles too: a dictation is answered in its score editor. #}
+  <link rel="stylesheet" href="{% static 'rea_frontend/css/editor.css' %}?v=185" />
+  <link rel="stylesheet" href="{% static 'rea_frontend/css/dictation.css' %}?v=185" />
 </head>
 {% comment %}The practice app asks one thing of the session: whether the
 person using it teaches.  A teacher gets the answer key — see
@@ -82,6 +84,7 @@ server.{% endcomment %}
 
   <div class="curriculum-scrim" id="curriculum-scrim" hidden>
     <div class="curriculum-sheet" role="dialog" aria-modal="true" aria-label="Curriculum">
+      <div class="sheet-grab" aria-hidden="true"><span></span></div>
       <div class="curriculum-head">
         <h2>Curriculum</h2>
         <button type="button" class="curriculum-close" id="curriculum-close" aria-label="Close">&times;</button>
@@ -95,7 +98,7 @@ server.{% endcomment %}
     <span class="footer-hint" id="footer-hint"></span>
   </footer>
 
-  <script src="{% static 'rea_frontend/vendor/vexflow/vexflow.min.js' %}?v=184"></script>
-  <script type="module" src="{% static 'rea_frontend/js/app.js' %}?v=184"></script>
+  <script src="{% static 'rea_frontend/vendor/vexflow/vexflow.min.js' %}?v=185"></script>
+  <script type="module" src="{% static 'rea_frontend/js/app.js' %}?v=185"></script>
 </body>
 </html>

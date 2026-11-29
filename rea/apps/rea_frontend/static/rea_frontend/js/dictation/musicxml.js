@@ -18,7 +18,7 @@
  * the same code runs in node and is tested there (`tests/dictation/musicxml.mjs`).
  */
 
-import * as S from "./score.js?v=184";
+import * as S from "./score.js?v=185";
 
 // ---------------------------------------------------------------------------
 // A small XML reader — enough for MusicXML, no more.
@@ -411,6 +411,11 @@ export function readMusicXml(xml) {
           tick = start + S.eventTicks(event);
         });
         measure.staves[staffKey].voices[voice] = events;
+        // An implicit first measure (MusicXML's anacrusis) is a pickup as
+        // long as its longest voice.
+        if (mi === 0 && xm.attrs && xm.attrs.implicit === "yes") {
+          measure.pickup = Math.max(measure.pickup || 0, tick);
+        }
       });
       void pendingDyn;
     });
@@ -463,7 +468,9 @@ export function writeMusicXml({ title = "", composer = "", score }) {
   score.parts.forEach((part, pi) => {
     w(`  <part id="P${pi + 1}">`);
     score.measures.forEach((measure, mi) => {
-      w(`    <measure number="${mi + 1}">`);
+      // A pickup is measure 0, implicit: it does not count as a bar.
+      const pickup = S.hasPickup(score);
+      w(`    <measure number="${pickup ? mi : mi + 1}"${pickup && mi === 0 ? ' implicit="yes"' : ""}>`);
       const capacity = S.measureTicks(score, mi);
       if (measure.repeatStart || (measure.volta && !(score.measures[mi - 1] && score.measures[mi - 1].volta && score.measures[mi - 1].volta.join() === measure.volta.join()))) {
         w('      <barline location="left">');

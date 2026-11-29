@@ -14,6 +14,7 @@
  *   {
  *     version: 1,
  *     tempo: 80,                       quarter notes per minute
+ *     layout: { barsPerRow, stretch, center, spacing, systemGap } | absent,
  *     parts: [{ id, name, instrument, staves: [{ clef }] }],
  *     measures: [{
  *       time: [3, 4] | absent,         a change of time signature
@@ -24,6 +25,7 @@
  *       repeatTimes: 2,                how many times the repeat is played
  *       barline: "single" | "double" | "final",
  *       volta: [1] | [2] | [1, 2] | absent,   the ending(s) this measure belongs to
+ *       pickup: 480 | absent,          first measure only: an upbeat, this many ticks long
  *       nav: "segno" | "coda" | "fine" | "dc" | "dcalfine" | "dcalcoda"
  *            | "ds" | "dsalfine" | "dsalcoda" | "tocoda" | absent,
  *       staves: { "<partId>:<staffIndex>": { clef?: "bass", voices: [[ev…], [ev…], [], []] } },
@@ -349,7 +351,32 @@ export function clefAt(score, staffKey, mi) {
 
 export function measureTicks(score, mi) {
   const [num, den] = timeAt(score, mi);
-  return Math.round((num * 4 * PPQ) / den);
+  const full = Math.round((num * 4 * PPQ) / den);
+  // A pickup (anacrusis) is the first measure, shorter than its time
+  // signature: the upbeat before the first downbeat.
+  const pickup = mi === 0 && score.measures[0] ? Number(score.measures[0].pickup) || 0 : 0;
+  return pickup > 0 && pickup < full ? pickup : full;
+}
+
+/** Whether the first measure is a pickup. */
+export function hasPickup(score) {
+  const first = score.measures && score.measures[0];
+  if (!first || !(first.pickup > 0)) return false;
+  const [num, den] = timeAt(score, 0);
+  return first.pickup < Math.round((num * 4 * PPQ) / den);
+}
+
+/** How the score is laid out on the page — the teacher's choices, with the
+ *  defaults the editor has always drawn with. */
+export const LAYOUT_DEFAULTS = { barsPerRow: 0, stretch: true, center: false, spacing: 1, systemGap: 96 };
+export function layoutOf(score) {
+  const out = Object.assign({}, LAYOUT_DEFAULTS, (score && score.layout) || {});
+  out.barsPerRow = Math.max(0, Math.min(16, Math.round(Number(out.barsPerRow) || 0)));
+  out.spacing = Math.max(0.5, Math.min(3, Number(out.spacing) || 1));
+  out.systemGap = Math.max(30, Math.min(300, Number(out.systemGap) || LAYOUT_DEFAULTS.systemGap));
+  out.stretch = out.stretch !== false;
+  out.center = !!out.center;
+  return out;
 }
 
 /** A measure's voices on one staff, created empty if the staff has none yet. */
@@ -788,6 +815,41 @@ export function makeTuplet(score, id, num, den) {
 // ---------------------------------------------------------------------------
 // Measures and parts
 // ---------------------------------------------------------------------------
+
+/**
+ * Give the score a pickup of `ticks`, change its length, or (0) take it away.
+ *
+ * A pickup is added as a new, empty first measure — the upbeat comes before
+ * the music already written, never in place of its first bar — and carries
+ * the opening key, time and tempo.  Taken away, an empty pickup measure goes;
+ * one with music in it becomes a full measure, so nothing written is lost.
+ */
+export function setPickup(score, ticks) {
+  const first = score.measures[0];
+  if (!(ticks > 0)) {
+    if (!hasPickup(score)) return;
+    const empty = Object.values(first.staves || {}).every((st) => st.voices.every((v) => v.every((e) => e.rest)));
+    if (empty && score.measures.length > 1) {
+      const next = score.measures[1];
+      ["time", "key", "tempo"].forEach((k) => { if (first[k] != null && next[k] == null) next[k] = first[k]; });
+      score.measures.splice(0, 1);
+    } else {
+      delete first.pickup;
+    }
+    normalise(score);
+    return;
+  }
+  if (!hasPickup(score)) {
+    const opening = { staves: {}, time: first.time, key: first.key };
+    if (first.tempo != null) opening.tempo = first.tempo;
+    delete first.time;
+    delete first.key;
+    delete first.tempo;
+    score.measures.unshift(opening);
+  }
+  score.measures[0].pickup = ticks;
+  normalise(score);
+}
 
 export function insertMeasures(score, at, count = 1) {
   for (let i = 0; i < count; i += 1) score.measures.splice(at, 0, { staves: {} });

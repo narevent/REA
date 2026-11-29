@@ -19,8 +19,9 @@
 import {
   DURATIONS, MODIFIERS, MODIFIER_LABELS, MAX_OFFSET_MS, MAX_VISUAL_OFFSET_PX,
   OFFSET_GAIN, describeNote, splitToken, buildToken,
-} from "./scoreDoc.js?v=184";
-import { labelWithAccidental, labelWithDuration, labelWithNotehead } from "./glyphs.js?v=184";
+} from "./scoreDoc.js?v=185";
+import { labelWithAccidental, labelWithDuration, labelWithNotehead } from "./glyphs.js?v=185";
+import { keyDisplayName } from "../notation.js?v=185";
 
 const MIXED = "—"; // em dash: several selected items, several values
 
@@ -38,7 +39,7 @@ export const TUPLET_CHOICES = [[3, 2], [5, 4], [6, 4], [7, 4]];
  *  loud — `h` is the one that catches everybody. */
 const LETTER_CHOICES = [
   ["c", "C"], ["d", "D"], ["e", "E"], ["f", "F"],
-  ["g", "G"], ["a", "A"], ["h", "B natural (German h)"],
+  ["g", "G"], ["a", "A"], ["h", "B"],
 ];
 
 /** What the server offers when the options request has not landed yet — the
@@ -708,7 +709,7 @@ export class Inspector {
       keyRow.appendChild(element("h3", "ed-group-title", "Key"));
       const select = element("select", "ed-input");
       keys.forEach((key) => {
-        const option = element("option", null, `${key.name} (${key.mode})`);
+        const option = element("option", null, keyDisplayName(key.name));
         option.value = String(key.id);
         select.appendChild(option);
       });

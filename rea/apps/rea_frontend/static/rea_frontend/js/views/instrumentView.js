@@ -10,8 +10,8 @@
  * drawn at all.
  */
 
-import { InstrumentRenderer } from "../components/instrumentRenderer.js?v=184";
-import { keySigMap, midiFromEvent } from "../practiceData.js?v=184";
+import { InstrumentRenderer } from "../components/instrumentRenderer.js?v=185";
+import { keySigMap, midiFromEvent } from "../practiceData.js?v=185";
 
 let renderer = null;
 let current = null;
