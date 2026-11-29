@@ -32,9 +32,10 @@
  *   goKey(id)
  */
 
+import { dragToDismiss } from "./gestures.js?v=185";
 import {
   pathOf, firstCategory, labelFor, kindOf, neighbourCategory,
-} from "./curriculum.js?v=184";
+} from "./curriculum.js?v=185";
 
 function el(tag, cls, html) {
   const n = document.createElement(tag);
@@ -375,6 +376,17 @@ export function createNav(deps) {
   if (closeBtn) closeBtn.addEventListener("click", closeSheet);
   const scrim = document.getElementById("curriculum-scrim");
   if (scrim) scrim.addEventListener("click", (e) => { if (e.target === scrim) closeSheet(); });
+  // On a phone or tablet the curriculum is a sheet from the bottom: pulled
+  // down by its handle (or by its list, once that is scrolled to the top) it
+  // goes away.
+  const sheetEl = scrim && scrim.querySelector(".curriculum-sheet");
+  if (sheetEl) {
+    dragToDismiss(sheetEl, {
+      onClose: closeSheet,
+      handle: sheetEl.querySelector(".sheet-grab"),
+      scroller: document.getElementById("curriculum-tree"),
+    });
+  }
 
   document.addEventListener("click", closeAllPops);
   document.addEventListener("keydown", (e) => {
@@ -392,7 +404,14 @@ export function createNav(deps) {
     if (e.key === "ArrowLeft" && prevStep) { e.preventDefault(); prevStep.go(); }
   });
 
-  return { render, openSheet, closeSheet, kindOf };
+  return {
+    render, openSheet, closeSheet, kindOf,
+    /** Move to the next / previous exercise, as the footer buttons do. */
+    goNext: () => { if (nextStep) nextStep.go(); },
+    goPrev: () => { if (prevStep) prevStep.go(); },
+    hasNext: () => !!nextStep,
+    hasPrev: () => !!prevStep,
+  };
 }
 
 function escapeHTML(s) {

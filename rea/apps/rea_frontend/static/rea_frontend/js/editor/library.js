@@ -30,8 +30,9 @@
  * Nothing here loads a lesson's notes; opening one does that.
  */
 
-import { AREAS } from "../curriculum.js?v=184";
-import { absPartKey, absPartLabel } from "../lessonNaming.js?v=184";
+import { AREAS } from "../curriculum.js?v=185";
+import { absPartKey, absPartLabel } from "../lessonNaming.js?v=185";
+import { keyDisplayName } from "../notation.js?v=185";
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -303,7 +304,7 @@ export class Library {
     row.type = "button";
     row.style.setProperty("--depth", depth);
     row.appendChild(el("span", "ed-tree-twist", isBranch || isLeaf ? (open ? "▾" : "▸") : ""));
-    row.appendChild(el("span", "ed-tree-name", node.name));
+    row.appendChild(el("span", "ed-tree-name", keyDisplayName(node.name)));
     row.addEventListener("click", () => this._toggle(path, ctx, isLeaf));
     host.appendChild(row);
 

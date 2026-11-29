@@ -25,7 +25,10 @@ const SHARED = new Set([
 ]);
 
 /** Handlers the instrument needs too, so a click on it answers the same. */
-const SHARED_HANDLERS = new Set(["onBarContext", "onBarClick"]);
+const SHARED_HANDLERS = new Set(["onBarContext", "onBarClick", "onPitchClick"]);
+
+/** Calls only the instrument can answer: marks on a pitch rather than a bar. */
+const SECONDARY_ONLY = new Set(["markPitch", "clearPitchMarks"]);
 
 /**
  * `primary` with `secondary` drawn alongside, or `primary` itself when there
@@ -35,6 +38,9 @@ export function pairRenderers(primary, secondary) {
   if (!primary || !secondary) return primary;
   return new Proxy(primary, {
     get(target, prop) {
+      if (SECONDARY_ONLY.has(prop) && typeof secondary[prop] === "function") {
+        return (...args) => secondary[prop](...args);
+      }
       const value = target[prop];
       if (typeof value !== "function") return value;
       if (SHARED.has(prop) && typeof secondary[prop] === "function") {

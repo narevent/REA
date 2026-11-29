@@ -1,13 +1,18 @@
 {% comment %}
 Who is signed in, for the header.  Included by both the account pages and the
 practice app's own template, so the two never disagree about session state.
-{% endcomment %}
+
+It also carries the language picker and the script that translates the
+page (`js/i18n.js`), since every page's header includes it.
+{% endcomment %}{% load static %}
+<span class="lang-slot"></span>
+<script type="module" src="{% static 'rea_frontend/js/i18n.js' %}?v=185"></script>
 {% if user.is_authenticated %}
   <div class="acc-chip">
     <a class="acc-chip-name" href="{% url 'accounts:dashboard' %}" title="Your profile">
       <span class="acc-chip-avatar">{{ user.profile.name|slice:":1"|upper }}</span>
       <span class="acc-chip-text">
-        <span class="acc-chip-label">{{ user.profile.name }}</span>
+        <span class="acc-chip-label notranslate">{{ user.profile.name }}</span>
         <span class="acc-chip-role">{{ user.profile.get_role_display }}</span>
       </span>
     </a>

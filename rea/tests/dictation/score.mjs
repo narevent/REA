@@ -184,5 +184,42 @@ test("respelling a semitone up follows the key", () => {
   assert.deepStrictEqual(S.transposePitch(pitch("B", 4), 1, 0), { step: "C", alter: 0, octave: 5, tie: false });
 });
 
+test("a pickup is a new, short first measure before the music", () => {
+  const score = S.newScore({ instruments: ["treble"], measures: 2, time: [3, 4], key: 2 });
+  const key = staffKey(score);
+  S.writeNote(score, { mi: 0, staffKey: key, voice: 0, tick: 0 }, { pitches: [C4], dur: "q" });
+  S.setPickup(score, 480);
+  assert.strictEqual(score.measures.length, 3);
+  assert.strictEqual(S.measureTicks(score, 0), 480);
+  assert.strictEqual(S.measureTicks(score, 1), 1440);
+  assert.deepStrictEqual(S.timeAt(score, 0), [3, 4]);
+  assert.strictEqual(S.keyAt(score, 0), 2);
+  assert.deepStrictEqual(shape(voice1(score, 1)).slice(0, 1), ["C4:q"]);   // the music moved on intact
+  assert.ok(fills(score));
+  S.setPickup(score, 0);                                                    // empty: it goes again
+  assert.strictEqual(score.measures.length, 2);
+  assert.strictEqual(S.measureTicks(score, 0), 1440);
+});
+
+const X = await import("../../apps/rea_frontend/static/rea_frontend/js/dictation/musicxml.js");
+test("a pickup survives MusicXML, as an implicit measure", () => {
+  const score = S.newScore({ instruments: ["treble"], measures: 2, time: [4, 4] });
+  S.setPickup(score, 480);
+  S.writeNote(score, { mi: 0, staffKey: staffKey(score), voice: 0, tick: 0 }, { pitches: [C4], dur: "q" });
+  const xml = X.writeMusicXml({ title: "Upbeat", composer: "", score });
+  assert.ok(/<measure number="0" implicit="yes">/.test(xml));
+  const back = X.readMusicXml(xml).score;
+  assert.strictEqual(S.measureTicks(back, 0), 480);
+  assert.strictEqual(back.measures.length, 3);
+});
+
+test("the page layout falls back to the defaults and stays in range", () => {
+  assert.deepStrictEqual(S.layoutOf({}), S.LAYOUT_DEFAULTS);
+  const look = S.layoutOf({ layout: { barsPerRow: 40, spacing: 0, stretch: false } });
+  assert.strictEqual(look.barsPerRow, 16);
+  assert.strictEqual(look.spacing, 1);
+  assert.strictEqual(look.stretch, false);
+});
+
 console.log(failures ? `\n${failures} dictation score test(s) FAILED` : "\nall dictation score tests pass");
 process.exitCode = failures ? 1 : 0;

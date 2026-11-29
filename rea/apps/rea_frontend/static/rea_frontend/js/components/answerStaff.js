@@ -19,8 +19,8 @@
  * where across the staff the pointer is — left flattens, right sharpens.
  */
 
-import { CLEF_TOP_LINE, resolveVexFlow, vexClef } from "./staveLayout.js?v=184";
-import { keyAccidentalCount } from "../notation.js?v=184";
+import { CLEF_TOP_LINE, resolveVexFlow, vexClef } from "./staveLayout.js?v=185";
+import { keyAccidentalCount } from "../notation.js?v=185";
 
 const WIDTH = 240;
 const HEIGHT = 150;

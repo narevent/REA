@@ -34,7 +34,7 @@
 import {
   keyAccidentalCount, keyAccidentals, modeChordToVexKey, noteNameToVexflow,
   noteTokenToMidi, parseNoteToken,
-} from "../notation.js?v=184";
+} from "../notation.js?v=185";
 
 /** Fixed metrics.  Changing one changes both views, which is the point. */
 export const METRICS = {
@@ -361,7 +361,17 @@ export function durationToType(duration) {
   if (duration >= 0.25) return "q";
   if (duration >= 0.125) return "8";
   if (duration >= 0.0625) return "16";
+  if (duration >= 0.03125) return "32";
   return "8";
+}
+
+/** Whether a duration is a dotted value: half as long again as a plain one.
+ *  The editor writes them for an imported dotted rhythm (0.375 is a dotted
+ *  quarter); the stave draws the dot. */
+export function isDottedDuration(duration) {
+  if (!(duration > 0)) return false;
+  const plain = duration / 1.5;
+  return Math.abs(Math.log2(plain) - Math.round(Math.log2(plain))) < 1e-9;
 }
 
 /** Semitone offset implied by a token's own accidental. */
@@ -851,7 +861,11 @@ function layoutScore(container, bars, { rowExtra = 0, style = null, keySignature
     /** Build the stave note for one unit. */
     const buildUnit = (unit) => {
       const head = unit.members[0].n;
-      const durType = durationToType(drawnDuration(head));
+      const drawn = drawnDuration(head);
+      // A dotted value is the plain type with a "d": VexFlow then gives the
+      // note its dotted length in the bar, and the dot is attached below.
+      const dotted = isDottedDuration(drawn);
+      const durType = durationToType(drawn) + (dotted ? "d" : "");
       // On a grand staff a note belongs to the stave it reads better on:
       // middle C and up on the treble, below it on the bass.  One voice, two
       // staves — the notes are not divided into parts, they simply cross.
@@ -910,6 +924,9 @@ function layoutScore(container, bars, { rowExtra = 0, style = null, keySignature
           barStart[tok.letter] = accVal;
         });
       }
+      if (dotted && VF.Dot && VF.Dot.buildAndAttach) {
+        try { VF.Dot.buildAndAttach([note], { all: true }); } catch (e) { /* the note stands undotted */ }
+      }
       note.globalIndex = unit.members[0].globalIndex;
       note.reaMembers = unit.members;
       note.reaVoice = unit.voice;
@@ -936,7 +953,7 @@ function layoutScore(container, bars, { rowExtra = 0, style = null, keySignature
     /** Whether a note is short enough to carry a beam rather than a flag. */
     const isBeamable = (n) => {
       const d = n.getDuration ? n.getDuration() : "";
-      return d === "8" || d === "16";
+      return d === "8" || d === "16" || d === "32";
     };
 
     // Tuplets and beams belong to a voice: a beam never joins two parts, and

@@ -8,11 +8,22 @@
  * opening notes, the whole piece, each phrase as often as they like (the
  * count is kept, because how many hearings it took is part of the
  * exercise), a speed control, and the score — hidden until they ask for it.
+ *
+ * The student writes their answer here too, on screen: an answer sheet with
+ * the dictation's measures, keys and time signatures and its first note
+ * given, written in with the same score editor the teacher used.  Checking
+ * it marks every note right, half right (the right pitch held for the wrong
+ * length), wrong or extra, and gives the answer a score — see `grade.js`.
+ * The answer is kept in the browser, so leaving the page does not lose it.
  */
 
-import * as S from "./score.js?v=184";
-import { renderScore } from "./layout.js?v=184";
-import { schedule } from "./playback.js?v=184";
+import * as S from "./score.js?v=185";
+import { renderScore } from "./layout.js?v=185";
+import { schedule } from "./playback.js?v=185";
+import { DictationEditor } from "./editor.js?v=185";
+import { answerSheet, gradeDictation } from "./grade.js?v=185";
+
+const ANSWER_KEY = "rea.dictation.answer.";
 
 const API = "/api/dictation-scores/";
 
@@ -51,8 +62,142 @@ export class DictationPractice {
     this.plays = new Map();
     this.revealed = false;
     this.current = null;
+    this.result = null;
+    this.mount();
     this.render();
     this.setStatus(this.data.title);
+  }
+
+  /**
+   * The parts of the view that live as long as the dictation is open: the
+   * controls above (redrawn as phrases are played), the answer sheet (an
+   * editor, which must not be rebuilt under the student's cursor), and the
+   * teacher's score below it.
+   */
+  mount() {
+    this.host.innerHTML = "";
+    const root = el("div", "dzp");
+    this.top = el("div", "dzp-top");
+    root.appendChild(this.top);
+
+    const sheet = el("section", "dzp-answer");
+    const head = el("div", "dzp-answer-head");
+    head.appendChild(el("h3", "dzp-answer-title", "Your answer"));
+    head.appendChild(el("p", "dzp-hint", "Press Write notes (or N), then type A–G or click the staff. 1–7 choose the note value, ↑ ↓ move a note."));
+    sheet.appendChild(head);
+    const toolbar = el("div", "ed-toolbar dz-toolbar");
+    const body = el("div", "dzp-answer-body");
+    const palette = el("div", "ed-panel dz-palette dzp-palette");
+    const canvas = el("div", "dz-canvas dzp-canvas");
+    canvas.tabIndex = 0;
+    canvas.setAttribute("aria-label", "Your answer: the score you are writing");
+    body.appendChild(palette);
+    body.appendChild(canvas);
+    const status = el("p", "ed-status dzp-status");
+    sheet.appendChild(toolbar);
+    sheet.appendChild(body);
+    sheet.appendChild(status);
+    const actions = el("div", "dzp-bar dzp-check");
+    actions.appendChild(this.btn("Check my answer", "Mark what you have written against the dictation", () => this.check(), "dzp-primary"));
+    actions.appendChild(this.btn("Start over", "Clear your answer and begin again", () => this.startOver(), "dzp-quiet"));
+    sheet.appendChild(actions);
+    this.resultHost = el("div", "dzp-result");
+    sheet.appendChild(this.resultHost);
+    root.appendChild(sheet);
+
+    this.revealHost = el("div", "dzp-reveal");
+    root.appendChild(this.revealHost);
+    this.scoreHost = el("div", "dzp-score");
+    this.scoreHost.hidden = true;
+    root.appendChild(this.scoreHost);
+    this.host.appendChild(root);
+
+    // A fresh editor for each dictation: it listens on its own canvas, and an
+    // old one whose canvas has left the page ignores the keyboard.
+    if (this.editor) this.editor.stop();
+    this.editor = new DictationEditor({
+      mode: "student",
+      dom: { palette, toolbar, canvas, status },
+      player: this.player,
+      onChange: (score) => this.keep(score),
+    });
+    if (this._resize) this._resize.disconnect();
+    this._resize = new ResizeObserver(() => { if (canvas.isConnected) this.editor.renderScoreView(); });
+    this._resize.observe(canvas);
+    this.editor.loadAnswer(this.savedAnswer() || answerSheet(this.score));
+    this.editor.status("Your answer is kept in this browser as you write.");
+  }
+
+  /** The answer this student was writing, if it still fits this dictation. */
+  savedAnswer() {
+    try {
+      const raw = window.localStorage.getItem(ANSWER_KEY + this.data.id);
+      if (!raw) return null;
+      const saved = JSON.parse(raw);
+      const fits = saved && saved.measures && saved.measures.length === this.score.measures.length
+        && S.staves(saved).length === S.staves(this.score).length;
+      return fits ? S.normalise(saved) : null;
+    } catch (e) { return null; }
+  }
+
+  keep(score) {
+    try { window.localStorage.setItem(ANSWER_KEY + this.data.id, JSON.stringify(score)); } catch (e) { /* private browsing */ }
+    if (this.result) { this.result = null; this.renderResult(); }
+  }
+
+  startOver() {
+    if (!window.confirm("Clear your answer and start again?")) return;
+    try { window.localStorage.removeItem(ANSWER_KEY + this.data.id); } catch (e) { /* nothing kept */ }
+    this.result = null;
+    this.editor.loadAnswer(answerSheet(this.score));
+    this.renderResult();
+  }
+
+  /** Mark the answer, show the marks on it, and open the score beside it. */
+  check() {
+    this.result = gradeDictation(this.score, this.editor.doc.score, { given: answerSheet(this.score) });
+    this.editor.showMarks(this.result.marks);
+    this.revealed = true;
+    this.renderResult();
+    this.render();
+    this.setStatus(`Your dictation: ${this.result.score}%.`);
+  }
+
+  renderResult() {
+    const host = this.resultHost;
+    if (!host) return;
+    host.innerHTML = "";
+    const g = this.result;
+    if (!g) return;
+    const card = el("div", `dzp-result-card ${g.score >= 80 ? "is-good" : g.score >= 50 ? "is-ok" : "is-weak"}`);
+    card.appendChild(el("div", "dzp-result-score", `${g.score}%`));
+    const lines = el("div", "dzp-result-lines");
+    lines.appendChild(el("div", "dzp-result-head", g.score >= 95 ? "Every note in place." : g.score >= 80 ? "Very close." : g.score >= 50 ? "A good part of it is right." : "Keep listening — play the phrases again."));
+    const parts = [
+      `${g.right} of ${g.total} notes right`,
+      g.half ? `${g.half} with the right pitch but the wrong length` : "",
+      g.wrong ? `${g.wrong} wrong pitch${g.wrong === 1 ? "" : "es"}` : "",
+      g.missing ? `${g.missing} missing` : "",
+      g.extra ? `${g.extra} extra` : "",
+    ].filter(Boolean);
+    // One span a part, so each is its own sentence to translate.
+    const detail = el("div", "dzp-result-detail");
+    parts.forEach((part, i) => {
+      if (i) detail.appendChild(document.createTextNode(" · "));
+      detail.appendChild(el("span", null, part));
+    });
+    lines.appendChild(detail);
+    const legend = el("div", "dzp-legend");
+    [["right", "right"], ["half", "right pitch, wrong length"], ["wrong", "wrong pitch"], ["extra", "not in the dictation"]]
+      .forEach(([kind, text]) => {
+        const item = el("span", `dzp-legend-item dzp-legend-${kind}`);
+        item.appendChild(el("i"));
+        item.appendChild(document.createTextNode(text));
+        legend.appendChild(item);
+      });
+    lines.appendChild(legend);
+    card.appendChild(lines);
+    host.appendChild(card);
   }
 
   phrases() {
@@ -61,17 +206,17 @@ export class DictationPractice {
 
   render() {
     const d = this.data;
-    const root = el("div", "dzp");
+    const root = el("div", "dzp-top");
     const head = el("div", "dzp-head");
     const titles = el("div", "dzp-titles");
-    titles.appendChild(el("h2", "dzp-title", d.title));
+    titles.appendChild(el("h2", "dzp-title notranslate", d.title));
     const by = [d.composer, d.owner_name ? `set by ${d.owner_name}` : ""].filter(Boolean).join(" · ");
     if (by) titles.appendChild(el("p", "dzp-by", by));
     head.appendChild(titles);
     const [num, den] = S.timeAt(this.score, 0);
     head.appendChild(el("div", "dzp-meta", `${S.keyName(S.keyAt(this.score, 0))} · ${num}/${den} · ${this.score.parts.map((p) => p.name).join(", ")}`));
     root.appendChild(head);
-    if (d.description) root.appendChild(el("p", "dzp-desc", d.description));
+    if (d.description) root.appendChild(el("p", "dzp-desc notranslate", d.description));
 
     // The orientation a teacher gives before a dictation.
     const before = el("div", "dzp-bar");
@@ -120,17 +265,17 @@ export class DictationPractice {
       root.appendChild(next);
     }
 
-    const reveal = el("div", "dzp-reveal");
-    reveal.appendChild(this.btn(this.revealed ? "Hide the score" : "Show the score", this.revealed
-      ? "Hide the score and keep listening" : "Check what you wrote against the score",
-    () => { this.revealed = !this.revealed; this.render(); }, this.revealed ? "" : "dzp-reveal-btn"));
-    root.appendChild(reveal);
-    const scoreHost = el("div", "dzp-score");
-    scoreHost.hidden = !this.revealed;
-    root.appendChild(scoreHost);
+    this.top.replaceWith(root);
+    this.top = root;
 
-    this.host.innerHTML = "";
-    this.host.appendChild(root);
+    const reveal = this.revealHost;
+    reveal.innerHTML = "";
+    reveal.appendChild(this.btn(this.revealed ? "Hide the score" : "Show the score", this.revealed
+      ? "Hide the score and keep listening" : "See the dictation as it is written",
+    () => { this.revealed = !this.revealed; this.render(); }, this.revealed ? "" : "dzp-reveal-btn"));
+    const scoreHost = this.scoreHost;
+    scoreHost.hidden = !this.revealed;
+    scoreHost.innerHTML = "";
     if (this.revealed) {
       // The box's inner width: clientWidth counts its padding.
       const width = Math.max(480, (scoreHost.clientWidth || this.host.clientWidth - 40) - 16);

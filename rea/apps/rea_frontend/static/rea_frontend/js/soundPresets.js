@@ -51,7 +51,7 @@
  *  is tuned for monophonic pitch playback: clear fundamental, musical
  *  envelope, and a timbre that reads well at the short-to-medium note lengths
  *  the exercises use. */
-import { loadPiano, pianoReady, pianoVoice } from "./sampler.js?v=184";
+import { loadPiano, pianoReady, pianoVoice } from "./sampler.js?v=185";
 
 export const SOUND_PRESETS = [
   // ---- Acoustic ------------------------------------------------------------

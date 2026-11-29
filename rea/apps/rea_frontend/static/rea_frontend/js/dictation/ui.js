@@ -7,8 +7,8 @@
  * keyboard calls — so a palette button and its shortcut can never disagree.
  */
 
-import * as S from "./score.js?v=184";
-import { labelWithAccidental, labelWithDuration } from "../editor/glyphs.js?v=184";
+import * as S from "./score.js?v=185";
+import { labelWithAccidental, labelWithDuration } from "../editor/glyphs.js?v=185";
 
 const DURATION_FRACTION = { w: 1, h: 0.5, q: 0.25, 8: 0.125, 16: 0.0625, 32: 0.03125, 64: 0.015625 };
 const DURATION_KEY = { 64: 1, 32: 2, 16: 3, 8: 4, q: 5, h: 6, w: 7 };
@@ -122,6 +122,10 @@ export function buildPalette(host, editor) {
     )));
   });
 
+  // A student writes notes; how the piece is laid out and marked up is the
+  // teacher's, and already done.
+  if (editor.student) { host.scrollTop = scroll; return; }
+
   section(host, "marks", "Articulations and lines", (body) => {
     row(body, "", S.ARTICULATIONS.map((name) => button("", name[0].toUpperCase() + name.slice(1), () => editor.articulation(name), {
       glyph: SMUFL[name], on: one && one.art && one.art.includes(name),
@@ -145,6 +149,50 @@ export function buildPalette(host, editor) {
       button("Add 4", "Add four measures at the end", () => editor.addMeasures(4)),
       button("Insert", "Insert a measure before the selection (Insert)", () => editor.insertMeasure()),
       button("Delete", "Delete the selected measures (Ctrl+Delete)", () => editor.deleteMeasures(), { className: "dz-danger" }),
+    ]);
+    // A pickup: an upbeat before the first full bar, as long as the teacher
+    // says, in beats of the time signature (or eighths, in a compound time).
+    const [num, den] = S.timeAt(editor.doc.score, 0);
+    const beat = Math.round((4 * S.PPQ) / den);
+    // Offered in eighths: fine enough for any upbeat a dictation starts with.
+    const unit = Math.min(beat, S.PPQ / 2);
+    const current = S.hasPickup(editor.doc.score) ? editor.doc.score.measures[0].pickup : 0;
+    const choices = [0];
+    for (let t = unit; t < num * beat; t += unit) choices.push(t);
+    const VALUE_NAMES = { w: "whole", h: "half", q: "quarter", 8: "eighth", 16: "sixteenth" };
+    const pickup = el("select", "ed-input dz-select");
+    choices.forEach((t) => {
+      const d = S.durationFor(t);
+      const beats = Math.round((t / beat) * 100) / 100;
+      const name = t === 0 ? "No pickup"
+        : `${beats} beat${beats === 1 ? "" : "s"}${d ? ` (${d.dots ? "dotted " : ""}${VALUE_NAMES[d.dur] || d.dur})` : ""}`;
+      const option = el("option", null, name);
+      option.value = String(t);
+      pickup.appendChild(option);
+    });
+    pickup.value = String(choices.includes(current) ? current : 0);
+    pickup.title = "An upbeat before the first full measure";
+    pickup.addEventListener("change", () => editor.setPickup(Number(pickup.value)));
+    row(body, "Pickup", [pickup]);
+  });
+
+  section(host, "layout", "Page layout", (body) => {
+    const look = S.layoutOf(editor.doc.score);
+    const number = (key, min, max, step, title) => {
+      const input = el("input", "ed-input dz-num");
+      input.type = "number";
+      input.min = min; input.max = max; input.step = step;
+      input.value = String(look[key]);
+      input.title = title;
+      input.addEventListener("change", () => editor.setLayout({ [key]: Number(input.value) }));
+      return input;
+    };
+    row(body, "Bars per line", [number("barsPerRow", 0, 16, 1, "0 fits as many as the width allows")]);
+    row(body, "Note spacing", [number("spacing", 0.5, 3, 0.1, "How much room the notes of a measure get: 1 is the default")]);
+    row(body, "Line gap", [number("systemGap", 30, 300, 2, "Space between one line of music and the next, in pixels")]);
+    row(body, "", [
+      button("Stretch lines", "Stretch every line to the width of the page", () => editor.setLayout({ stretch: !look.stretch }), { on: look.stretch }),
+      button("Centre lines", "Centre lines that are not stretched", () => editor.setLayout({ center: !look.center }), { on: look.center, disabled: look.stretch }),
     ]);
   });
 
@@ -248,6 +296,19 @@ export function buildToolbar(host, editor) {
     b.addEventListener("click", action);
     return b;
   };
+  if (editor.student) {
+    group([
+      plain(editor.input.on ? "Writing (N)" : "Write notes (N)", "Note input: type A–G or click the staff to write", () => (editor.input.on ? editor.stopInput() : editor.startInput()), { on: editor.input.on, primary: !editor.input.on }),
+    ]);
+    group([
+      plain("Undo", "Undo (Ctrl+Z)", () => editor.undo(), { disabled: !editor.undoStack.length }),
+      plain("Redo", "Redo (Ctrl+Shift+Z)", () => editor.redo(), { disabled: !editor.redoStack.length }),
+    ]);
+    group([
+      plain(editor.playing ? "Stop" : "Play my answer", "Hear what you have written", () => editor.play({ fromMeasure: 0 }), { on: editor.playing }),
+    ]);
+    return;
+  }
   group([
     plain("New…", "Start a new dictation", () => editor.chooseNew()),
     plain("Open…", "Open one of your dictations", () => editor.chooseToOpen()),

@@ -169,7 +169,11 @@ test("a gap long enough to write becomes a rest, a shorter one does not", () => 
       { at: TPQ, midi: 62, length: TPQ - 20 },
     ],
   }));
-  assert.strictEqual(midiToBars(staccato, { system: "absolute", keySignature: [] }).report.rests, 0);
+  // (The rest that fills the bar out after the last note is the bar's, not
+  // the phrase's.)
+  const played = midiToBars(staccato, { system: "absolute", keySignature: [] }).bars[0].events;
+  assert.deepStrictEqual(played.map((e) => e.is_rest), [false, false, true]);
+  assert.deepStrictEqual(played.slice(0, 2).map((e) => e.duration), [0.25, 0.25]);
 });
 
 test("a performed length snaps to a written note value", () => {
@@ -179,12 +183,31 @@ test("a performed length snaps to a written note value", () => {
   assert.strictEqual(bars[0].events[0].duration, 0.25);
 });
 
-test("a note is clipped at the barline it would cross", () => {
-  // A whole note starting on beat 3 of a 3/4 bar has one beat of room.
+test("a note held across a barline is written either side of it", () => {
+  // A whole note starting on beat 3 of a 3/4 bar: one beat here, three there.
   const parsed = parseMidi(buildFile({ notes: [{ at: TPQ * 2, midi: 60, length: TPQ * 4 }] }));
   const { bars, report } = midiToBars(parsed, { system: "absolute", keySignature: [] });
-  assert.strictEqual(report.clipped, 1);
-  assert.strictEqual(bars[0].events[0].duration, 0.25);
+  assert.strictEqual(report.split, 1);
+  assert.deepStrictEqual(bars[0].events.map((e) => [e.is_rest, e.duration]), [[true, 0.5], [false, 0.25]]);
+  assert.deepStrictEqual(bars[1].events.map((e) => [e.is_rest, e.duration]), [[false, 0.75]]);
+});
+
+test("every bar adds up to the time signature", () => {
+  // An upbeat, a dotted rhythm, a held note and a ragged ending, in 3/4.
+  const parsed = parseMidi(buildFile({ notes: [
+    { at: TPQ * 2, midi: 67, length: TPQ },               // the upbeat
+    { at: TPQ * 3, midi: 72, length: TPQ * 1.5 },          // dotted quarter
+    { at: TPQ * 4.5, midi: 71, length: TPQ / 2 },
+    { at: TPQ * 5, midi: 69, length: TPQ * 3 },            // across the barline
+    { at: TPQ * 8, midi: 67, length: TPQ - 30 },           // released early
+  ] }));
+  const { bars } = midiToBars(parsed, { system: "absolute", keySignature: [] });
+  bars.forEach((bar, i) => {
+    const total = bar.events.reduce((t, e) => t + e.duration, 0);
+    assert.ok(Math.abs(total - 0.75) < 1e-9, `bar ${i + 1} holds ${total}, not 3/4`);
+  });
+  assert.strictEqual(bars[0].events[0].is_rest, true);    // the upbeat starts on beat 3
+  assert.strictEqual(bars[1].events[0].duration, 0.375);  // written as one dotted quarter
 });
 
 test("velocity carries across as the score's volume", () => {

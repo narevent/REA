@@ -1,4 +1,5 @@
 {% extends "accounts/base.html" %}
+{% load music_names %}
 {% block title %}{{ profile.name }} — REA{% endblock %}
 {% block brand_sub %}Profile{% endblock %}
 {% block footer_status %}{{ profile.name }} · {{ profile.get_role_display }}{% endblock %}
@@ -130,7 +131,7 @@
               <span class="acc-run-body">
                 <span class="acc-run-title">{{ r.title }}</span>
                 <span class="acc-run-meta">
-                  {% if r.session.key_name %}{{ r.session.key_name }}{% endif %}
+                  {% if r.session.key_name %}{{ r.session.key_name|key_display }}{% endif %}
                   {% if r.session.formula %} · {{ r.session.formula }}{% endif %}
                   {% if r.session.system %} · {{ r.session.system }}{% endif %}
                 </span>

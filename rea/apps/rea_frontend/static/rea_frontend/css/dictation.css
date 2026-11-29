@@ -172,3 +172,47 @@
 .dzp-score { background: #fff; border: 1px solid var(--border); border-radius: var(--r-lg); padding: 6px; overflow-x: auto; }
 .dzp-score[hidden] { display: none; }
 .dzp-loading { color: var(--muted); }
+
+/* ---- a student's answer, written in the practice view ------------------- */
+.dzp-answer {
+  display: flex; flex-direction: column; gap: 8px;
+  border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface);
+  padding: 14px;
+}
+.dzp-answer-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.dzp-answer-title { margin: 0; font-size: 16px; }
+.dzp-answer .dzp-hint { margin: 0; color: var(--muted); font-size: 12.5px; }
+.dzp-answer-body { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 10px; min-height: 260px; }
+.dzp-palette { border-right: 0; border: 1px solid var(--border); border-radius: var(--r-md); max-height: 520px; }
+.dzp-canvas { min-height: 240px; overflow: auto; }
+.dzp-status { margin: 0; }
+.dzp-result-card {
+  display: flex; gap: 16px; align-items: center; padding: 14px 16px;
+  border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface-2);
+  animation: dzp-pop .25s cubic-bezier(.2, .7, .2, 1);
+}
+.dzp-result-card.is-good { background: var(--good-tint); border-color: var(--good); }
+.dzp-result-card.is-ok { background: var(--warn-tint); border-color: var(--warn); }
+.dzp-result-card.is-weak { background: var(--bad-tint); border-color: var(--bad); }
+.dzp-result-score { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.dzp-result-head { font-weight: 600; }
+.dzp-result-detail { color: var(--ink-2); font-size: 13px; margin-top: 2px; }
+.dzp-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.dzp-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.dzp-legend-item i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.dzp-legend-right i { background: var(--good); }
+.dzp-legend-half i { background: var(--warn); }
+.dzp-legend-wrong i { background: var(--bad); }
+.dzp-legend-extra i { background: #8a3fb5; }
+@keyframes dzp-pop { from { opacity: 0; transform: translateY(6px); } }
+
+/* The marks a checked answer carries, on the notes themselves. */
+.dz-canvas g.dz-event.dz-mark-right .vf-notehead text, .dz-canvas g.dz-event.dz-mark-right .vf-stem path { fill: var(--good) !important; stroke: var(--good); }
+.dz-canvas g.dz-event.dz-mark-half .vf-notehead text, .dz-canvas g.dz-event.dz-mark-half .vf-stem path { fill: var(--warn) !important; stroke: var(--warn); }
+.dz-canvas g.dz-event.dz-mark-wrong .vf-notehead text, .dz-canvas g.dz-event.dz-mark-wrong .vf-stem path { fill: var(--bad) !important; stroke: var(--bad); }
+.dz-canvas g.dz-event.dz-mark-extra .vf-notehead text, .dz-canvas g.dz-event.dz-mark-extra .vf-stem path { fill: #8a3fb5 !important; stroke: #8a3fb5; }
+
+@media (max-width: 760px) {
+  .dzp-answer-body { grid-template-columns: 1fr; }
+  .dzp-palette { max-height: none; order: 2; }
+}
